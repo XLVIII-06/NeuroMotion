@@ -11,7 +11,7 @@ a = Analysis(
            (str(root / "calibration/board_spec.json"), "calibration")],
     hiddenimports=["serial.tools.list_ports", "serial.tools.list_ports_windows"],
     hooksconfig={"matplotlib": {"backends": ["Agg"]}},
-    excludes=["PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "notebook", "jupyter",
+    excludes=["PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "notebook", "jupyter", "pyarrow",
               "pytest", "torch", "tensorflow", "numpy.tests", "pandas.tests", "scipy.tests"],
     noarchive=False,
 )
