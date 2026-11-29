@@ -30,6 +30,8 @@ Docs/render.html
 # Windows builds are delivered locally, not committed as large Git blobs.
 NeuroMotion_GUI/build/
 NeuroMotion_GUI/dist/
+NeuroMotion_GUI/NeuroMotion.pkg
+NeuroMotion_GUI/NeuroMotion.runtime/
 NeuroMotion_GUI/*.exe
 NeuroMotion_GUI/*.exe.new
 

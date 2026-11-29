@@ -1,4 +1,4 @@
-# Build only into build/windows/dist; never point PyInstaller at the source tree.
+# Build into a staging directory before installing next to the source tree.
 from pathlib import Path
 
 root = Path(SPECPATH)
@@ -16,6 +16,17 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="NeuroMotion", debug=False,
-          bootloader_ignore_signals=False, strip=False, upx=False, console=False,
-          disable_windowed_traceback=False)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    name="NeuroMotion",
+    exclude_binaries=True,
+    append_pkg=False,
+    contents_directory="NeuroMotion.runtime",
+    debug=False,
+    strip=False,
+    upx=False,
+    console=False,
+)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="NeuroMotion")

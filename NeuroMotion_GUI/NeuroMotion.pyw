@@ -24,7 +24,7 @@ def main() -> None:
             pass
         message = (
             "NeuroMotion 启动失败。\n\n" +
-            ("请保留此错误日志，并重新构建或替换完整的 NeuroMotion.exe。\n\n" if getattr(sys, "frozen", False)
+            ("请保留此错误日志，并重新构建或替换整套 NeuroMotion 程序文件。\n\n" if getattr(sys, "frozen", False)
              else "请在工程目录运行：\npython -m pip install -r requirements.txt\n\n") +
             f"详细信息：{log_path}\n\n{detail[-1600:]}"
         )

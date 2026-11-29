@@ -10,7 +10,7 @@ NeuroMotion 包含 Python 桌面客户端、STM32 MCU 固件和系统说明文�
 | [NeuroMotion_MCU](NeuroMotion_MCU/README.md) | `ads1292_f446re/` 原 MCU 工程及 `.ioc` 引脚配置，以及 `mcu_diagnosis/` 隔离诊断工程。 |
 | [Docs](Docs/README.md) | 输入协议与实验步骤；本地另保留不提交的计划、验证报告和诊断记录。 |
 
-Windows 日常启动：直接双击 **`NeuroMotion_GUI/NeuroMotion.exe`**。EXE 包含运行依赖，无需 CMD 或本地 Python；源码仓库不提交构建后的二进制文件；预编译下载见 [GitHub Releases](https://github.com/XLVIII-06/NeuroMotion/releases)。
+Windows 日常启动可双击 **`NeuroMotion_GUI/NeuroMotion.exe`**。同目录的 `NeuroMotion.pkg` 和 `NeuroMotion.runtime/` 提供运行依赖，无需 CMD 或本地 Python。复制程序时请将三项一起复制。构建产物不提交到源码仓库，预编译下载见 [GitHub Releases](https://github.com/XLVIII-06/NeuroMotion/releases)。
 
 从源码运行或构建 EXE 时，先在系统根目录运行：
 

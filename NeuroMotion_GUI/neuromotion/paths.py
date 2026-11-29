@@ -5,7 +5,7 @@ import sys
 
 
 def app_root() -> Path:
-    """Keep experiments next to the launched EXE, outside its temporary bundle."""
+    """Keep experiments next to the launched EXE, outside its bundled resources."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[1]

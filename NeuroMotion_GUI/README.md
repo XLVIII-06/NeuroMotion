@@ -6,7 +6,7 @@ NeuroMotion GUI 是 NeuroMotion 系统的 Python 桌面客户端，支持 NUCLEO
 
 ## 启动
 
-Windows 用户可直接双击本目录的 **`NeuroMotion.exe`**。这是包含 Python 和运行依赖的独立程序，无需先运行 CMD 或安装 Python；首次启动需要解压运行库，等待数秒即可。默认记录保存在 EXE 同目录的 `sessions/`，处理结果在 `output/`，不要把程序放进无写入权限的目录。
+Windows 用户可直接双击本目录的 **`NeuroMotion.exe`**，无需先运行 CMD 或安装 Python。运行时需要同目录的 `NeuroMotion.pkg` 和 `NeuroMotion.runtime/`。搬移程序时将 EXE、PKG 和整个运行库目录放在一起。默认记录保存在 EXE 同目录的 `sessions/`，处理结果在 `output/`，请选择有写入权限的目录。
 
 源码运行方式：
 
@@ -24,7 +24,7 @@ python -m pip install -r requirements-build.txt
 python scripts/build_windows.py
 ```
 
-构建临时文件和日志在 `build/windows/`，最终文件为本目录的 `NeuroMotion.exe`。脚本分别运行双通道和四通道打包后测试，检查实际 Tk 控件、采集写盘及视频/图表依赖，全部通过后才替换现有 EXE；重新构建前关闭正在运行的 EXE。EXE 和构建产物不进入 Git，仓库保留构建脚本、规格及依赖声明。
+构建临时文件和日志在 `build/windows/`。脚本用双通道和四通道模拟输入验证打包后的 Tk 界面、采集写盘及视频和图表依赖。验证通过后，安装 EXE、PKG 和运行库目录到本目录，旧程序备份到 `build/windows/archive/`。重新构建前请关闭正在运行的客户端。Git 保留构建脚本、规格及依赖声明。
 
 ## 实时采集
 
