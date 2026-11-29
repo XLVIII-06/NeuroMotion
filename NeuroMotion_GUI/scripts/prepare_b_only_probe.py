@@ -43,13 +43,17 @@ def main():
     target.find('.//OutputName').text = 'NeuroMotion_B_Only_Probe'
     target.find('.//OutputDirectory').text = 'build\\b_only\\'
     tree.write(mdk / 'ads1292_f446re.uvprojx', encoding='utf-8', xml_declaration=True)
-    replace_once(project/'Core/Src/main.c',
-                 'if (ready == 3U) { SyncSignal_Start(); DualADC_Start(); }',
-                 'if (ready == 2U) { DualADC_Start(); } /* Isolated B-only diagnostic, no TTL. */')
+    main_source = project/'Core/Src/main.c'
+    replace_once(main_source, '  /* The external TTL provides a time reference even without an ADS board. */\n'
+                              '  SyncSignal_Start();',
+                 '  /* The isolated B-only probe leaves PA8 idle. */')
+    replace_once(main_source, '  if (ready == 3U)', '  if (ready == 2U)')
     source = project/'Core/Src/dual_adc.c'
-    replace_once(source, 'TIM2->DIER = TIM_DIER_UIE | NM_DRDY_A_IF | NM_DRDY_B_IF | TIM_DIER_CC3IE;',
-                 'TIM2->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC3E); /* No A or TTL input. */\n'
-                 '  TIM2->DIER = TIM_DIER_UIE | NM_DRDY_B_IF;')
+    replace_once(source, 'TIM2->CCER = TIM_CCER_CC3E | TIM_CCER_CC3P | TIM_CCER_CC3NP;',
+                 'TIM2->CCER = 0U; /* TTL capture is disabled. */')
+    replace_once(source, 'TIM2->DIER = TIM_DIER_UIE | TIM_DIER_CC3IE;', 'TIM2->DIER = TIM_DIER_UIE;')
+    replace_once(source, 'TIM2->DIER |= NM_DRDY_A_IF | NM_DRDY_B_IF;', 'TIM2->DIER |= NM_DRDY_B_IF;')
+    replace_once(source, 'TIM2->CCER |= NM_DRDY_CCER_MASK;', 'TIM2->CCER |= NM_DRDY_B_CCER;')
     replace_once(source, 'uint32_t sr = TIM2->SR;\n  for (uint8_t d = 0U; d < 2U; ++d)',
                  'uint32_t sr = TIM2->SR;\n  for (uint8_t d = 1U; d < 2U; ++d)')
     replace_once(source, 'for (uint8_t d = 0U; d < 2U; ++d)\n  {\n    dev[d].error = init_device(d);',

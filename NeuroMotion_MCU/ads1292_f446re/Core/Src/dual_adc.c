@@ -146,7 +146,8 @@ static void timestamp_init(void)
 #else
   HAL_GPIO_Init(GPIOA, &g); /* PA0=TIM2_CH1, PA1=TIM2_CH2 (AF1). */
 #endif
-  g.Pin = GPIO_PIN_10; HAL_GPIO_Init(GPIOB, &g);
+  /* With no PA8 loopback fitted, hold the TTL capture input at idle. */
+  g.Pin = GPIO_PIN_10; g.Pull = GPIO_PULLDOWN; HAL_GPIO_Init(GPIOB, &g);
   HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
   TIM2->CR1 = 0U; TIM2->PSC = 83U; TIM2->ARR = 0xFFFFFFFFU;
 #ifdef NEUROMOTION_RIGHT_DRDY
@@ -160,14 +161,11 @@ static void timestamp_init(void)
   TIM2->CCMR2 = TIM_CCMR2_CC3S_0 | TIM_CCMR2_IC3F;
 #ifdef NEUROMOTION_RIGHT_DRDY
   TIM2->CCMR2 |= TIM_CCMR2_CC4S_0;
-  TIM2->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC4E | TIM_CCER_CC4P |
-               TIM_CCER_CC3E | TIM_CCER_CC3P | TIM_CCER_CC3NP;
-#else
-  TIM2->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC2E | TIM_CCER_CC2P |
-               TIM_CCER_CC3E | TIM_CCER_CC3P | TIM_CCER_CC3NP;
 #endif
+  /* Arm TTL capture at boot. DRDY capture is enabled with sampling. */
+  TIM2->CCER = TIM_CCER_CC3E | TIM_CCER_CC3P | TIM_CCER_CC3NP;
   TIM2->EGR = TIM_EGR_UG; TIM2->SR = 0U;
-  TIM2->DIER = TIM_DIER_UIE | NM_DRDY_A_IF | NM_DRDY_B_IF | TIM_DIER_CC3IE;
+  TIM2->DIER = TIM_DIER_UIE | TIM_DIER_CC3IE;
   HAL_NVIC_SetPriority(TIM2_IRQn, 1U, 0U); HAL_NVIC_EnableIRQ(TIM2_IRQn);
   TIM2->CR1 = TIM_CR1_CEN;
 }
@@ -270,6 +268,8 @@ void DualADC_Start(void)
   if (ready_mask != 3U) return;
   if (!command(0U, 0x10U) || !command(1U, 0x10U)) { ++tx_errors; return; }
   sampling = 1U;
+  TIM2->DIER |= NM_DRDY_A_IF | NM_DRDY_B_IF;
+  TIM2->CCER |= NM_DRDY_CCER_MASK;
   HAL_GPIO_WritePin(ADS1292_START_GPIO_Port, ADS1292_START_Pin, GPIO_PIN_SET);
 }
 

@@ -53,6 +53,8 @@ _Static_assert(NM_DRDY_B_IF == TIM_DIER_CC{channel}IE, "B IRQ enable");
 _Static_assert(NM_DRDY_A_OF == TIM_SR_CC1OF, "A overcapture");
 _Static_assert(NM_DRDY_B_OF == TIM_SR_CC{channel}OF, "B overcapture");
 _Static_assert(!(NM_DRDY_SR_MASK & (TIM_SR_UIF | TIM_SR_CC3IF | TIM_SR_CC3OF)), "TTL/overflow independent");
+_Static_assert(NM_DRDY_CCER_MASK == (TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC{channel}E | TIM_CCER_CC{channel}P), "enable both DRDY inputs on falling edges");
+_Static_assert(!(NM_DRDY_CCER_MASK & (TIM_CCER_CC3E | TIM_CCER_CC3P | TIM_CCER_CC3NP)), "enabling DRDY preserves TTL capture");
 ''', encoding='utf-8')
                     flags = ['-DNEUROMOTION_DUAL_ADC']
                     if profile == 'right':

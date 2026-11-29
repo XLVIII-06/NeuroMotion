@@ -8,7 +8,7 @@ All integers are little endian. Header: ASCII `NM2!` (4 bytes), version `2` (uin
 
 Types: META=1, SAMPLES=2, SYNC_EDGE=3, STATUS=4, BOOT=5. JSON packets are UTF-8 objects, never NaN/Infinity. Unknown versions, invalid lengths, malformed objects and CRC failures are rejected before interpretation.
 
-META/BOOT fields: `firmware`, `channel_count=4`, `sample_rate_hz=1000`, `tick_hz=1000000`, `vref_uv=2420000`, `gains=[6,6,6,6]`, `ready_mask`, device IDs, initialization errors, register readbacks and nullable `ttl_start_us`. Readiness 3 means both ADCs initialized. Metadata is repeated every second; missing metadata does not authorize guessed units. Timing is relative to the nominal MCU clock, not calibrated SI seconds.
+META/BOOT fields: `firmware`, `channel_count=4`, `sample_rate_hz=1000`, `tick_hz=1000000`, `vref_uv=2420000`, `gains=[6,6,6,6]`, `ready_mask`, device IDs, initialization errors, register readbacks and nullable `ttl_start_us`. Readiness 3 means both ADCs initialized. The PA8 waveform starts at any readiness value, so a stream with a PB10 loopback can contain SYNC_EDGE packets with no SAMPLES. Metadata is repeated every second; missing metadata does not authorize guessed units. Timing is relative to the nominal MCU clock, not calibrated SI seconds.
 
 The right-side target identifies itself as `NeuroMotion-4ch-v2-right-drdy` and adds optional `drdy_a="PB8"`, `drdy_b="PB2"`, `start_pin="PB4"`, `capture_map="TIM2_CH1_CH4_TTL_CH3"`. These fields describe wiring only; native record, time units, CRC and channel ordering are unchanged. Existing clients accept and retain extra metadata fields.
 

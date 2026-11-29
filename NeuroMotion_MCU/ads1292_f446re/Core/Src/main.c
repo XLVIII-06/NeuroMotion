@@ -103,21 +103,23 @@ int main(void)
   /* USER CODE BEGIN 2 */
   SyncSignal_InitIdle();
 #ifdef NEUROMOTION_DUAL_ADC
-  uint8_t ready = DualADC_Init();
-  HAL_Delay(5000U);
-  if (ready == 3U) { SyncSignal_Start(); DualADC_Start(); }
+  const uint8_t ready = DualADC_Init();
 #else
-  if (ADS1292_Init() != HAL_OK)
-  {
-    Error_Handler();
-  }
+  HAL_StatusTypeDef adc_status = ADS1292_Init();
+#endif
 
   HAL_Delay(5000U);
-
+  /* The external TTL provides a time reference even without an ADS board. */
   SyncSignal_Start();
-  if (ADS1292_Start() != HAL_OK)
+#ifdef NEUROMOTION_DUAL_ADC
+  if (ready == 3U)
   {
-    Error_Handler();
+    DualADC_Start();
+  }
+#else
+  if (adc_status == HAL_OK)
+  {
+    adc_status = ADS1292_Start();
   }
 #endif
 
@@ -134,7 +136,10 @@ int main(void)
 #ifdef NEUROMOTION_DUAL_ADC
     DualADC_Process();
 #else
-    SampleStream_Process();
+    if (adc_status == HAL_OK)
+    {
+      SampleStream_Process();
+    }
 #endif
   }
   /* USER CODE END 3 */

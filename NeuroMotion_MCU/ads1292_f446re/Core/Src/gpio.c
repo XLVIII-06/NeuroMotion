@@ -60,12 +60,16 @@ void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(ADS_CS_GPIO_Port, ADS_CS_Pin, GPIO_PIN_SET);
 
   GPIO_InitStruct.Pin = B1_Pin;
-#ifndef NEUROMOTION_DUAL_ADC
-  GPIO_InitStruct.Pin |= ADS1292_DRDY_Pin;
-#endif
   GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+  HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
+
+#ifndef NEUROMOTION_DUAL_ADC
+  /* Keep the active-low DRDY input idle in the absence of an ADS board. */
+  GPIO_InitStruct.Pin = ADS1292_DRDY_Pin;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(ADS1292_DRDY_GPIO_Port, &GPIO_InitStruct);
+#endif
 
   /*Configure GPIO pin : ADS1292_PWDN_Pin */
   GPIO_InitStruct.Pin = ADS1292_PWDN_Pin;
