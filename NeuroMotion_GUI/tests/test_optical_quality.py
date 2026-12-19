@@ -35,3 +35,15 @@ def test_local_repair(bad):
 def test_refuse(bad,wide,step):
     with pytest.raises(StimulusSyncError):
         simulate(bad,wide,step)
+
+
+def test_review_windows():
+    from neuromotion.trial_dataset import review_intervals
+    sync = dict(correction_intervals=[dict(id='C1',common_s=[1,2])],
+                video_gaps=[dict(id='G1',common_s=[1.4,1.6]),dict(id='G2',common_s=None)])
+    assert not review_intervals(sync,0,1)['sync_review_required']
+    assert not review_intervals(sync,2,3)['sync_review_required']
+    assert review_intervals(sync,1.5,1.5)['gap_ids']==['G1']
+    assert review_intervals(sync,1.3,1.7)['correction_ids']==['C1']
+    assert review_intervals(sync,1.6,2.1)['sync_review_required']
+    assert not review_intervals(sync,1.6,2.1)['motion_review_required']

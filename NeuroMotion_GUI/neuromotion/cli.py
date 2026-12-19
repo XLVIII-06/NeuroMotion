@@ -100,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="Align EMG and video; optionally track markers")
     _run_args(run)
     commands.add_parser("gui", help="Open the Python desktop interface")
+    export = commands.add_parser('export-trial', help='Export a Trial timeline with frame and pulse rows')
+    export.add_argument('--dataset', type=Path, required=True)
+    export.add_argument('--block', required=True, help='Block key from the dataset index')
+    export.add_argument('--trial', required=True)
+    export.add_argument('--output', type=Path, required=True)
     record = commands.add_parser("record", help="Record live EMG or a clearly identified binary/simulated source")
     source = record.add_mutually_exclusive_group(required=True)
     source.add_argument("--port")
@@ -147,6 +152,10 @@ def main(argv: list[str] | None = None) -> int:
     plane.add_argument("--rows", type=int, default=8)
     plane.add_argument("--square-mm", type=float, default=3.0)
     args = parser.parse_args(argv)
+    if args.command == 'export-trial':
+        from .trial_dataset import TrialDataset
+        print(TrialDataset(args.dataset).export_trial(args.block,args.trial,args.output))
+        return 0
     if args.command == "run":
         result = run_pipeline(build_run_config(args), progress=print)
         print(json.dumps({"status": result["status"], "alignment": result["alignment"]}, indent=2))
