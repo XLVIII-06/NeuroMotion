@@ -32,6 +32,21 @@ class StimulusClockTests(unittest.TestCase):
         np.testing.assert_allclose(result.map([5, 10]), np.array([5, 10])*1.006+12.3, atol=1e-10)
         self.assertTrue(np.isnan(result.map([0, 100])).all())
 
+    def test_optical_120fps_quantization_and_invalid_start(self):
+        master = edge_trace(40)
+        master.times *= .9944
+        source = TTLTrace((np.floor(master.times*120)+.5)/120, master.levels.copy())
+        options = dict(rms_limit_s=1/120, max_limit_s=1/120, optical_source=True)
+        fit = fit_bl_clock(source, master, **options)
+        self.assertLess(fit.report['validation']['max_s'], 1/120)
+        stepped = TTLTrace(source.times.copy(), source.levels.copy())
+        stepped.times[20:] += .04
+        with self.assertRaises(StimulusSyncError):
+            fit_bl_clock(stepped, master, **options)
+        source.times[0] += .04
+        with self.assertRaisesRegex(StimulusSyncError, 'Measured start'):
+            fit_bl_clock(source, master, **options)
+
     def test_piecewise_uses_held_out_edges_and_recovers_smooth_drift(self):
         source = edge_trace(120)
         transform = lambda x: x*1.006+3+.004*np.sin(x/7)

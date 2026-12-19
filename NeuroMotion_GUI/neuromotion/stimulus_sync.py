@@ -10,7 +10,9 @@ from .bl422 import BLRecording
 
 
 class StimulusSyncError(ValueError):
-    pass
+    def __init__(self, message, code='invalid_clock', **details):
+        super().__init__(message)
+        self.diagnostics = dict(grade='C', reason=code, error=message, **details)
 
 
 @dataclass
@@ -135,7 +137,7 @@ class ClockMap:
         return np.where(valid, result, np.nan)
 
 
-def fit_bl_clock(source: TTLTrace, master: TTLTrace, *, rms_limit_s=.001, max_limit_s=.002) -> ClockMap:
+def fit_bl_clock(source: TTLTrace, master: TTLTrace, *, rms_limit_s=.001, max_limit_s=.002, optical_source=False, exclude=()) -> ClockMap:
     if not np.isfinite([rms_limit_s, max_limit_s]).all() or min(rms_limit_s, max_limit_s) <= 0:
         raise ValueError('Clock residual limits must be positive and finite')
     left, right = protocol(source), protocol(master, allow_inversion=False)
@@ -145,6 +147,13 @@ def fit_bl_clock(source: TTLTrace, master: TTLTrace, *, rms_limit_s=.001, max_li
     if not np.array_equal(left['levels'][a], right['levels'][b]):
         raise StimulusSyncError('Matched TTL polarities disagree')
     x, y = source.times[a], master.times[b]
+    if exclude:
+        if not optical_source:
+            raise ValueError('Only optical pairs may be masked')
+        keep = np.ones(n, dtype=bool)
+        keep[list(exclude)] = False
+        x, y = x[keep], y[keep]
+        n = len(x)
     center = float(np.mean(x)); xc = x-center
     slope, centered_intercept = np.linalg.lstsq(np.c_[xc, np.ones(n)], y, rcond=None)[0]
     intercept = float(centered_intercept-slope*center)
@@ -155,10 +164,11 @@ def fit_bl_clock(source: TTLTrace, master: TTLTrace, *, rms_limit_s=.001, max_li
     def metrics(errors):
         return {'rms_s': float(np.sqrt(np.mean(errors**2))), 'max_s': float(np.max(abs(errors))), 'count': len(errors)}
     am, pm = metrics(affine_loo), metrics(piece_loo)
-    mode = 'affine' if am['rms_s'] <= rms_limit_s and am['max_s'] <= max_limit_s else 'piecewise'
+    mode = 'affine' if not exclude and am['rms_s'] <= rms_limit_s and am['max_s'] <= max_limit_s else 'piecewise'
     used = am if mode == 'affine' else pm
     if slope <= 0 or used['rms_s'] > rms_limit_s or used['max_s'] > max_limit_s:
-        raise StimulusSyncError(f'TTL independent validation exceeds limits: affine={am}, piecewise={pm}')
+        raise StimulusSyncError(f'TTL independent validation exceeds limits: affine={am}, piecewise={pm}',
+                                'residual' if slope > 0 else 'invalid_rate', affine=am, piecewise=pm)
     # Include observed coded edges for onset coverage, with matching polarity.
     si, mi = left['start_index'], right['start_index']
     sx = np.r_[source.times[si:si+4], x]
@@ -169,11 +179,20 @@ def fit_bl_clock(source: TTLTrace, master: TTLTrace, *, rms_limit_s=.001, max_li
     if np.any(abs(local_slope/float(np.median(local_slope))-1) > .08):
         raise StimulusSyncError('Unexplained local clock jump')
     onset_error = master.times[mi]-(master.times[mi+4]+(source.times[si]-source.times[si+4])*np.median(np.diff(y[:5])/np.diff(x[:5])))
+    if optical_source:
+        # Frame-quantized half periods can alternate between 59 and 60 frames.
+        # Predict each held-out marker from several seconds of nearby stable edges.
+        def local_error(region, observed, target):
+            _, offset = np.polyfit(x[region]-observed, y[region]-target, 1)
+            return float(-offset)
+        onset_error = local_error(slice(0, 20), source.times[si], master.times[mi])
     if abs(onset_error) > max_limit_s*2:
         raise StimulusSyncError('Measured start edge disagrees with local stable clock')
     end_error = None
     if left['end_s'] is not None and right['end_s'] is not None and len(a) == len(left['stable_indices']) and len(b) == len(right['stable_indices']):
         end_error = right['end_s']-(y[-1]+(left['end_s']-x[-1])*local_slope[-1])
+        if optical_source:
+            end_error = local_error(slice(-20, None), left['end_s'], right['end_s'])
         if abs(end_error) > max_limit_s*2:
             raise StimulusSyncError('End markers disagree with mapped time')
     report = {'status': 'clock_validated', 'mode': mode, 'matched_stable_edges': n,
