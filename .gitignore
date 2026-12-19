@@ -28,6 +28,7 @@ Docs/preview.png
 Docs/render.html
 
 # Windows builds are delivered locally, not committed as large Git blobs.
+NeuroMotion_GUI/recordings/
 NeuroMotion_GUI/build/
 NeuroMotion_GUI/dist/
 NeuroMotion_GUI/NeuroMotion.pkg
@@ -67,3 +68,6 @@ Thumbs.db
 !.env.example
 *.pem
 *.key
+
+# Local vendor camera SDK runtime
+NeuroMotion_GUI/neuromotion/camera/*.dll
