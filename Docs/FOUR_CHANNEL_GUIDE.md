@@ -32,7 +32,7 @@ TTL 捕获采用 TIM2_CH3 输入滤波 `fDTS/32、连续 8 点`，对应名义 8
 
 右侧固件是 Keil `NeuroMotion_4CH_Right` target，HEX 位于 `NeuroMotion_MCU/ads1292_f446re/MDK-ARM/build/four_channel_right/NeuroMotion_4CH_Right.hex`。先核对并比对下载内容，恢复两路供电、等待约 3 秒稳定后按 RESET。启动约 5 秒后，仅在两板 ID/寄存器检查均成功时开始连续转换和起始编码。诊断状态中的 `ready_mask=3` 表示两板初始化通过，错误代码见 `dual_adc.c`。缺板时诊断帧仍持续发送，但不启动转换；修复接线后重新复位。
 
-原 `NeuroMotion_4CH` target 继续保留原 PA0/PA1 DRDY、PB8 START、TIM2 CH1/CH2/CH3，固件名仍为 `NeuroMotion-4ch-v2-split-sclk`。其接线见 [PA0/PA1 参考图](SYSTEM_MODULE_BREADBOARD_PA0_PA1.html)。返回该 target 时须断电恢复这三根线；客户端串口协议不因引脚方案改变。
+原 `NeuroMotion_4CH` target 继续保留原 PA0/PA1 DRDY、PB8 START、TIM2 CH1/CH2/CH3，固件名仍为 `NeuroMotion-4ch-v2-split-sclk`。返回该 target 时须断电恢复这三根线；客户端串口协议不因引脚方案改变。
 
 返回原双通道版本时，断电拆下 B，A 的 DRDY 恢复 PC7、共享 START 恢复 PB8、PWDN 保留 PC8，然后下载 `ads1292_f446re` target；客户端自动识别旧协议，不需另装旧客户端。
 

@@ -2,16 +2,24 @@
 import unittest
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from scripts import build_system_breadboard as builder
 import xml.etree.ElementTree as ET
 from scripts.build_system_breadboard import make_layout, verify
 
 
 class SystemBreadboardTests(unittest.TestCase):
-    def test_delivered_diagrams_match_profile_wire_tables(self):
-        docs = Path(__file__).resolve().parents[2] / 'Docs'
+    def test_generated_diagrams_match_profile_wire_tables(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        docs = Path(temp.name) / 'Docs'
         for profile, stem in [('right', 'SYSTEM_MODULE_BREADBOARD'),
                               ('original', 'SYSTEM_MODULE_BREADBOARD_PA0_PA1')]:
             with self.subTest(profile=profile):
+                args = ['build_system_breadboard', '--profile', profile, '--stem', stem]
+                with patch.object(builder, 'ROOT', docs.parent), patch('sys.argv', args):
+                    builder.main()
                 data = make_layout(profile)
                 page = (docs / (stem + '.html')).read_text(encoding='utf-8')
                 wire_json = page.split('const wires=', 1)[1].split(';let selected=', 1)[0]
