@@ -100,6 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="Align EMG and video; optionally track markers")
     _run_args(run)
     commands.add_parser("gui", help="Open the Python desktop interface")
+    experiment = commands.add_parser('experiment', help='Prepare video/BL experiments by Block')
+    experiment.add_argument('--folder', type=Path, required=True)
+    experiment.add_argument('--output', type=Path, required=True)
+    experiment.add_argument('--settings', type=Path)
+    experiment.add_argument('--table', type=Path, action='append')
+    experiment.add_argument('--block', action='append')
+    experiment.add_argument('--step', choices=['import','video','sync','dataset'], action='append')
     export = commands.add_parser('export-trial', help='Export a Trial timeline with frame and pulse rows')
     export.add_argument('--dataset', type=Path, required=True)
     export.add_argument('--block', required=True, help='Block key from the dataset index')
@@ -156,6 +163,16 @@ def main(argv: list[str] | None = None) -> int:
         from .trial_dataset import TrialDataset
         print(TrialDataset(args.dataset).export_trial(args.block,args.trial,args.output))
         return 0
+    if args.command == 'experiment':
+        from .experiment_run import STAGES, RunCancelled, read_json, run_experiment
+        settings = read_json(args.settings) if args.settings else {}
+        try:
+            report = run_experiment(args.folder,args.output,settings,selected=args.block,
+                                    steps=args.step or STAGES,tables=args.table)
+        except RunCancelled as exc:
+            report = exc.report
+        print(f"{report['status']}: {report['report_path']}")
+        return 0 if report['status'] == 'experiment_complete' else 1
     if args.command == "run":
         result = run_pipeline(build_run_config(args), progress=print)
         print(json.dumps({"status": result["status"], "alignment": result["alignment"]}, indent=2))

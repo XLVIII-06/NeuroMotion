@@ -1,6 +1,7 @@
 """Replay, export and package a hierarchical experiment dataset."""
 import json
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -188,6 +189,40 @@ class TrialDataset:
             raise ValueError('Selected video does not match the source fingerprint')
         meta['video'] = current
         write_json(assets/'block_metadata.json', meta)
+
+    def package(self, target, *, progress=print, cancel_event=None):
+        from .experiment_run import checkpoint
+
+        target = Path(target).resolve()
+        if target.exists() or self.root in target.parents:
+            raise ValueError('Select a new folder outside the dataset')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent, prefix='dataset-') as temporary:
+            staged = Path(temporary)/'package'
+            staged.mkdir()
+            for name in ('dataset.json','manifest.csv','README.md'):
+                shutil.copy2(self.root/name, staged/name)
+            for entry in self.blocks():
+                checkpoint(cancel_event)
+                name = entry['name']
+                assets, meta = self.block(entry['key'])
+                destination = staged/assets.relative_to(self.root)
+                shutil.copytree(assets, destination, ignore=shutil.ignore_patterns(*('video'+ext for ext in VIDEO_SUFFIXES)))
+                shutil.copy2(assets.parent/'session_metadata.json', destination.parent/'session_metadata.json')
+                original = self.video_path(meta)
+                if original.stat().st_size != meta['video']['size_bytes']:
+                    raise ValueError(f'Video size changed: {name}')
+                checkpoint(cancel_event)
+                progress(name)
+                copied = destination/('video'+original.suffix.lower())
+                shutil.copy2(original, copied)
+                if file_info(copied)['sha256'] != meta['video']['sha256']:
+                    raise ValueError(f'Video fingerprint changed: {name}')
+                meta['video']['path'] = copied.relative_to(staged).as_posix()
+                write_json(destination/'block_metadata.json',meta)
+            checkpoint(cancel_event)
+            staged.rename(target)
+        return dict(status='experiment_package_complete', directory=str(target))
 
     def export_trial(self, key, trial_id, output):
         view = self.load(key, trial_id)
