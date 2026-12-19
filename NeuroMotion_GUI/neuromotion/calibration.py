@@ -9,6 +9,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .frame_access import indexed_frame
+
 
 class CalibrationError(ValueError):
     pass
@@ -21,13 +23,21 @@ def _world_chessboard(pattern: tuple[int, int], square_mm: float) -> np.ndarray:
     return points
 
 
+def _corner_window(points, pattern, maximum):
+    # A fixed 11-pixel radius can include neighbouring small checkerboard corners.
+    grid = points.reshape(pattern[1], pattern[0], 2)
+    spacing = min(np.median(np.linalg.norm(np.diff(grid, axis=axis), axis=2)) for axis in (0, 1))
+    radius = max(2, min(maximum, int(spacing * .4)))
+    return radius, radius
+
+
 def _corners(frame: np.ndarray, pattern: tuple[int, int]) -> np.ndarray:
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     found, points = cv2.findChessboardCorners(gray, pattern)
     if not found:
         raise CalibrationError("Chessboard corners were not found")
     return cv2.cornerSubPix(
-        gray, points, (11, 11), (-1, -1),
+        gray, points, _corner_window(points, pattern, 11), (-1, -1),
         (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001),
     )
 
@@ -55,6 +65,10 @@ def calibrate_intrinsics(image_glob: str, output_path: str | Path, *, pattern: t
         image_points.append(points)
     if len(image_points) < 3 or image_size is None:
         raise CalibrationError("At least three images must have detectable chessboards")
+    return _fit_intrinsics(object_points, image_points, image_size, output_path, pattern, square_mm)
+
+
+def _fit_intrinsics(object_points, image_points, image_size, output_path, pattern, square_mm):
     rms, matrix, distortion, _, _ = cv2.calibrateCamera(object_points, image_points, image_size, None, None)
     data = {
         "K": matrix.tolist(), "dist": distortion.tolist(), "image_size": list(image_size),
@@ -65,6 +79,40 @@ def calibrate_intrinsics(image_glob: str, output_path: str | Path, *, pattern: t
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return data
+
+
+def calibrate_intrinsics_video(path, output_path, *, pattern=(11, 8), square_mm=3.0, cancel_event=None):
+    capture = cv2.VideoCapture(str(path))
+    points = []
+    try:
+        for index in np.unique(np.linspace(0, max(0, capture.get(cv2.CAP_PROP_FRAME_COUNT)-1), 24, dtype=int)):
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError('Calibration cancelled')
+            if index and not capture.set(cv2.CAP_PROP_POS_FRAMES, int(index)):
+                continue
+            ok, image = capture.read()
+            if not ok:
+                continue
+            h, w = image.shape[:2]
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            small = cv2.resize(gray, (w//2, h//2), interpolation=cv2.INTER_AREA)
+            found, corners = cv2.findChessboardCorners(small, pattern, cv2.CALIB_CB_FAST_CHECK | cv2.CALIB_CB_ADAPTIVE_THRESH)
+            if found:
+                corners = corners.reshape(-1, 1, 2)
+                corners *= (w/small.shape[1], h/small.shape[0])
+            else:
+                found, corners = cv2.findChessboardCorners(gray, pattern)
+            if found:
+                corners = corners.reshape(-1, 1, 2)
+                cv2.cornerSubPix(gray, corners, _corner_window(corners, pattern, 9), (-1, -1), (3, 30, .01))
+                if all(np.mean(np.linalg.norm(old-corners, axis=-1)) >= 10 for old in points):
+                    points.append(corners)
+    finally:
+        capture.release()
+    if len(points) < 5:
+        raise CalibrationError('At least five distinct detectable chessboard poses are required')
+    return _fit_intrinsics([_world_chessboard(pattern, square_mm)]*len(points), points,
+                           (w, h), output_path, pattern, square_mm)
 
 
 class Undistorter:
@@ -113,16 +161,10 @@ def calibrate_plane(
     pattern: tuple[int, int] = (11, 8),
     square_mm: float = 3.0,
 ) -> dict:
-    capture = cv2.VideoCapture(str(video_path))
-    if not capture.isOpened():
-        raise CalibrationError(f"Could not open video: {video_path}")
     try:
-        capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-        ok, frame = capture.read()
-    finally:
-        capture.release()
-    if not ok or frame is None:
-        raise CalibrationError(f"Could not read calibration frame {frame_index}")
+        frame = indexed_frame(video_path, frame_index)
+    except ValueError as exc:
+        raise CalibrationError(f"Could not read calibration frame {frame_index}") from exc
     size = (frame.shape[1], frame.shape[0])
     undistorted = Undistorter(intrinsics_path, size).apply(frame)
     image_points = _corners(undistorted, pattern).reshape(-1, 2)

@@ -3,8 +3,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import cv2
+import numpy as np
 
 from neuromotion.bl422 import load_bl422
+from neuromotion.calibration import calibrate_intrinsics_video, calibrate_plane
 from neuromotion.experiment import COLUMNS, bind_parameters, discover, group_trials, select_blocks, sweep
 
 
@@ -95,3 +98,29 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(len(sweep('0~-3/-0.1')),31)
         with self.assertRaises(ValueError):
             sweep('0~-3/0.1')
+
+    def test_small_checkerboard_video_calibration(self):
+        board = ((np.indices((9, 12)).sum(axis=0) % 2)*255).astype(np.uint8)
+        board = cv2.resize(board, (480, 360), interpolation=cv2.INTER_NEAREST)
+        pixels = np.float32([[0,0],[480,0],[480,360],[0,360]])
+        corners = np.column_stack((pixels/40 - [6,4.5], np.zeros(4)))
+        camera = np.array([[480.,0,240],[0,480.,160],[0,0,1.]])
+        for suffix, codec in [('.avi', 'MJPG'), ('.mp4', 'mp4v')]:
+            with self.subTest(codec=codec), TemporaryDirectory() as tmp:
+                path = Path(tmp)/('board'+suffix)
+                intr = Path(tmp)/'intr.json'
+                writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), 120, (480,320))
+                try:
+                    for i in range(9):
+                        rotation = np.array([.24*np.sin(i), .25*np.cos(i), .05*i])
+                        translation = np.array([6*(i%3-1), 5*(i//3-1), 34.+i])
+                        target, _ = cv2.projectPoints(corners, rotation, translation, camera, None)
+                        transform = cv2.getPerspectiveTransform(pixels, target.astype(np.float32))
+                        image = cv2.warpPerspective(board, transform, (480,320), borderValue=160)
+                        writer.write(cv2.cvtColor(image, cv2.COLOR_GRAY2BGR))
+                finally:
+                    writer.release()
+                result = calibrate_intrinsics_video(path, intr)
+                self.assertLess(result['rms_reprojection_px'], .6)
+                plane = calibrate_plane(path, intr, Path(tmp)/'plane.json', frame_index=4)
+                self.assertLess(plane['rms_reprojection_mm'], .2)
