@@ -13,6 +13,7 @@ import numpy as np
 from neuromotion.axes import YAxisSettings
 from neuromotion.axis_dialog import AxisSettingsDialog
 from neuromotion.gui import NeuroMotionApp
+from neuromotion.package_check import pump_until
 from neuromotion.recording_v2 import FourChannelRecorder
 from neuromotion.simulated_v2 import simulation_metadata
 from scripts.validate_axes_layout import check_traces
@@ -23,6 +24,7 @@ class FourChannelUITests(unittest.TestCase):
         try:self.app=NeuroMotionApp()
         except tk.TclError as exc:self.skipTest(str(exc))
         self.app.attributes('-alpha',0);self.app.geometry('1300x900')
+        self.app.navigation.select(self.app.live_tab)
         self.page=self.app.live_page
         self.page.controller.four=FourChannelRecorder(self.page.controller.settings,simulation_metadata())
         t=np.arange(2000)/1000
@@ -30,7 +32,11 @@ class FourChannelUITests(unittest.TestCase):
                                np.sin(t*40)*100,np.cos(t*50)*200,(t%1<.5).astype(int),np.zeros(len(t)),
                                np.sin(t*60)*850000,np.cos(t*70)*950000,np.sin(t*60)*300,np.cos(t*70)*400))
         self.page.controller.history.extend(map(tuple,values))
-        self.page.mode.set('原始');self.app.update();self.page.refresh_plot();self.app.update_idletasks()
+        self.page.mode.set('原始');self.dispatch();self.page.refresh_plot();self.app.update_idletasks()
+
+    def dispatch(self):
+        stop = time.monotonic()+.06
+        pump_until(self.app, lambda: time.monotonic() >= stop, 2, [])
 
     def tearDown(self):
         if hasattr(self,'app'):self.app._close()
@@ -42,7 +48,7 @@ class FourChannelUITests(unittest.TestCase):
         for scale in (1,1.25,1.5,2):
             self.app.tk.call('tk','scaling',96/72*scale)
             page.axes.channels=[YAxisSettings(unit='uV') for _ in range(4)]
-            self.app.update();page.refresh_plot();self.app.update_idletasks()
+            self.dispatch();page.refresh_plot();self.app.update_idletasks()
             self.assertEqual(len(check_traces(page.traces)),5)
             dialog=AxisSettingsDialog(page);self.app.update_idletasks()
             self.assertEqual(len(dialog.y_editors),4)

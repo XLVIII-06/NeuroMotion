@@ -22,6 +22,8 @@ from .video import Rect, select_roi
 from .live_ui import LiveAcquisitionPage
 from .replay_ui import ReplayPage
 from .paths import app_root, resource_path
+from .session import write_json
+from .experiment_ui import ExperimentPage, TrialPage
 
 
 PROJECT_ROOT = app_root()
@@ -54,7 +56,7 @@ class NeuroMotionApp(tk.Tk):
         width = min(1200, self.winfo_screenwidth() - 70)
         height = min(900, self.winfo_screenheight() - 90)
         self.geometry(f"{width}x{height}")
-        self.minsize(min(1080, width), min(780, height))
+        self.minsize(min(620, width), min(510, height))
         self.configure(background=BACKGROUND)
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.busy = False
@@ -92,7 +94,7 @@ class NeuroMotionApp(tk.Tk):
         self.calib_rows = tk.StringVar(value="8")
         self.square_mm = tk.StringVar(value="3.0")
         self.calib_frame = tk.StringVar(value="0")
-        self.status = tk.StringVar(value="就绪 · 选择配对数据，或载入现有同步样例")
+        self.status = tk.StringVar(value="就绪")
         self.result_path = tk.StringVar(value="尚未载入结果")
         self.result_note = tk.StringVar(value="处理完成后，可在这里查看时间对齐指标和输出数据。")
         self.result_metrics = {key: tk.StringVar(value="—") for key in ("status", "edges", "rms", "max")}
@@ -163,56 +165,111 @@ class NeuroMotionApp(tk.Tk):
         return frame
 
     def _build(self) -> None:
-        outer = ttk.Frame(self, padding=(22, 16))
+        outer = ttk.Frame(self, padding=(12, 8))
         outer.pack(fill="both", expand=True)
-        header = ttk.Frame(outer)
-        header.pack(fill="x", pady=(0, 14))
-        brand = ttk.Frame(header)
-        brand.pack(side="left")
-        ttk.Label(brand, text="NeuroMotion", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(brand, text="神经信号 · 二维运动 · 同一时间轴", style="Muted.TLabel").pack(anchor="w")
-        toolbar = ttk.Frame(header)
-        toolbar.pack(side="right", anchor="center")
-        self._button(toolbar, "载入同步样例", self._load_sample).pack(side="left", padx=4)
-        self._button(toolbar, "导入配置", self._load_config).pack(side="left", padx=4)
-        self._button(toolbar, "保存配置", self._save_config).pack(side="left", padx=4)
-        self.book = ttk.Notebook(outer)
-        self.book.pack(fill="both", expand=True)
-        self.analysis_page = ScrollablePage(self.book)
-        self.calibration_page = ScrollablePage(self.book)
-        self.live_tab = ScrollablePage(self.book)
-        self.video_page = ScrollablePage(self.book)
-        self.analysis = self.analysis_page.content
-        self.calibration = self.calibration_page.content
-        self.results = ttk.Frame(self.book, padding=(14, 12))
-        for page, title in ((self.live_tab, "实时采集"), (self.video_page, "视频分析"), (self.analysis_page, "时间对齐"), (self.calibration_page, "相机标定"), (self.results, "结果与质检")):
-            self.book.add(page, text=title)
+        self.navigation = Navigation(outer, '导航')
+        self.experiment_page = ExperimentPage(self.navigation, self)
+        self.trial_page = TrialPage(self.navigation, self)
+        self.navigation.add(self.experiment_page, text="数据预处理")
+        self.navigation.add(self.trial_page, text="数据集回看")
+        self.live_tab = ScrollablePage(self.navigation)
         self.live_page = LiveAcquisitionPage(self.live_tab.content, self)
-        self.live_page.pack(fill="both", expand=True)
-        self.replay_page = ReplayPage(self.book, self)
-        self.book.add(self.replay_page, text="同步回放")
-        from .bl_ui import BLPage
-        self.bl_page = BLPage(self.book, self)
-        self.book.add(self.bl_page, text='BL 刺激数据')
+        self.live_page.pack(fill='both', expand=True)
+        self.book = None
+        self.preferences = PROJECT_ROOT/'output'/'ui_preferences.json'
+        try:
+            show = bool(json.loads(self.preferences.read_text(encoding='utf-8')).get('show_emg', True))
+        except (ValueError, OSError, AttributeError):
+            show = True
+        settings = ttk.Frame(self.navigation, padding=20)
+        self.navigation.add(settings, text="设置")
+        self.show_emg = tk.BooleanVar(value=show)
+        ttk.Checkbutton(settings, text='显示实时 EMG 采集', variable=self.show_emg,
+                        command=self._apply_emg_visibility).pack(anchor='w')
+        self.navigation.add(self.live_tab, text='实时 EMG')
+        if not show:
+            self.navigation.hide(self.live_tab)
         self.bind("<MouseWheel>", self._scroll_form, add="+")
-        self._build_analysis()
-        self._build_video_page()
-        self._build_calibration()
-        self._build_results()
         footer = ttk.Frame(outer)
-        footer.pack(fill="x", pady=(10, 0))
-        ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
-        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=190)
+        footer.pack(side="bottom",fill="x", pady=(6, 0))
+
+        self.live_stop = ttk.Button(footer,text='记录中 · 停止记录',command=self.live_page.stop_button.invoke)
+        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=64)
         self.progress.pack(side="right")
         self.cancel_button = ttk.Button(footer, text="取消处理", command=self._cancel, state="disabled")
-        self.cancel_button.pack(side="right", padx=10)
+        self.cancel_button.pack(side="right", padx=5)
         log_frame = ttk.Frame(outer)
-        log_frame.pack(fill="x", pady=(8, 0))
-        self.log = tk.Text(log_frame, height=4, state="disabled", wrap="word", background="#eaf0f6", foreground=INK, relief="flat", padx=10, pady=7)
+        def toggle_log():
+            if log_frame.winfo_manager():
+                log_frame.pack_forget()
+            else:
+                log_frame.pack(side="bottom",fill="x", before=self.navigation)
+        ttk.Button(footer, text="运行日志", command=toggle_log).pack(side="right")
+        ttk.Label(footer,textvariable=self.status,style="Muted.TLabel",width=1).pack(fill='x',expand=True)
+        self.navigation.pack(fill='both',expand=True)
+        self.log = tk.Text(log_frame, height=2, state="disabled", wrap="word", background="#eaf0f6", foreground=INK, relief="flat", padx=10, pady=7)
         scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.log.pack(fill="x", expand=True)
+
+    def _diagnostic_views(self):
+        # Standalone validation scripts still exercise the original BL and EMG views.
+        if self.book is not None:
+            return
+        self.book = ttk.Notebook(self.navigation)
+        self.analysis_page = ScrollablePage(self.book)
+        self.calibration_page = ScrollablePage(self.book)
+        self.video_page = ScrollablePage(self.book)
+        self.analysis = self.analysis_page.content
+        self.calibration = self.calibration_page.content
+        self.results = ScrollablePage(self.book)
+        for page, title in ((self.video_page, "视频分析"), (self.analysis_page, "时间对齐"), (self.calibration_page, "相机标定"), (self.results, "结果与质检")):
+            self.book.add(page, text=title)
+        self._replay_page = ReplayPage(self.book, self)
+        self.book.add(self._replay_page, text="同步回放")
+        from .bl_ui import BLPage
+        self._bl_page = BLPage(self.book, self)
+        self.book.add(self._bl_page, text='BL 刺激数据')
+        self._build_analysis()
+        self._build_video_page()
+        self._build_calibration()
+        self._build_results()
+
+    @property
+    def replay_page(self):
+        self._diagnostic_views()
+        return self._replay_page
+
+    @property
+    def bl_page(self):
+        self._diagnostic_views()
+        return self._bl_page
+
+    def show_tool(self, page):
+        if str(self.book) not in self.navigation.tabs():
+            self.navigation.add(self.book, text='诊断')
+        self.navigation.select(self.book)
+        self.book.select(page)
+
+    def _apply_emg_visibility(self):
+        if self.show_emg.get():
+            self.navigation.add(self.live_tab)
+        elif self.live_page.active or self.live_page.operating:
+            self.show_emg.set(True)
+            messagebox.showwarning('实时 EMG', '请先停止采集并断开设备。', parent=self)
+            return
+        else:
+            self.navigation.hide(self.live_tab)
+        self.navigation.refresh()
+        try:
+            try:
+                options = json.loads(self.preferences.read_text(encoding='utf-8'))
+            except (OSError,ValueError):
+                options = {}
+            write_json(self.preferences, {**(options if isinstance(options,dict) else {}),'show_emg': self.show_emg.get()})
+        except OSError as exc:
+            self._log(str(exc))
 
     def _build_analysis(self) -> None:
         files = self._card(self.analysis, "配对输入")
@@ -315,23 +372,23 @@ class NeuroMotionApp(tk.Tk):
         self._background("正在独立分析视频…", lambda: analyze_video(config, progress=self._processing_progress), config.output_dir, cancellable=True)
 
     def _build_results(self) -> None:
-        toolbar = ttk.Frame(self.results)
+        toolbar = ttk.Frame(self.results.content)
         toolbar.pack(fill="x", pady=(0, 10))
         self._button(toolbar, "载入历史结果", self._browse_result).pack(side="left")
         self._button(toolbar, "打开结果目录", self._open_result).pack(side="left", padx=8)
         self._button(toolbar, "打开诊断原图", self._open_qc).pack(side="left")
         self._button(toolbar, "生成 30 帧抽查包", self._prepare_review).pack(side="left", padx=8)
         self._button(toolbar, "打开抽查包", self._open_review).pack(side="left")
-        ttk.Label(self.results, textvariable=self.result_path, style="Muted.TLabel", wraplength=1000).pack(anchor="w", pady=(0, 8))
-        metrics = ttk.Frame(self.results)
+        ttk.Label(self.results.content, textvariable=self.result_path, style="Muted.TLabel", wraplength=1000).pack(anchor="w", pady=(0, 8))
+        metrics = ttk.Frame(self.results.content)
         metrics.pack(fill="x", pady=(0, 8))
         for column, (key, title) in enumerate((("status", "处理状态"), ("edges", "匹配 TTL 边沿"), ("rms", "RMS 残差"), ("max", "最大残差"))):
             metrics.columnconfigure(column, weight=1)
             card = ttk.LabelFrame(metrics, text=title, padding=(12, 7))
             card.grid(row=0, column=column, sticky="nsew", padx=(0, 8 if column < 3 else 0))
             ttk.Label(card, textvariable=self.result_metrics[key], style="Metric.TLabel").pack(anchor="w")
-        ttk.Label(self.results, textvariable=self.result_note, wraplength=1000, style="Muted.TLabel").pack(fill="x", pady=(0, 10))
-        views = ttk.Notebook(self.results)
+        ttk.Label(self.results.content, textvariable=self.result_note, wraplength=1000, style="Muted.TLabel").pack(fill="x", pady=(0, 10))
+        views = ttk.Notebook(self.results.content)
         views.pack(fill="both", expand=True)
         chart = ttk.Frame(views)
         data = ttk.Frame(views, padding=8)
@@ -431,7 +488,7 @@ class NeuroMotionApp(tk.Tk):
         )
 
     def _apply_config(self, values: dict, base: Path) -> None:
-        if not isinstance(values, dict):
+        if not isinstance(values, dict) or "blocks" in values:
             raise ValueError("配置 JSON 应为一个对象。")
         text_vars = {
             "emg_csv": self.emg, "video_path": self.video, "output_dir": self.output,
@@ -469,7 +526,7 @@ class NeuroMotionApp(tk.Tk):
                 path = resource_path("config.sync-template.json")
             self._apply_config(json.loads(path.read_text(encoding="utf-8-sig")), path.parent)
             self.output.set(str(self._new_output()))
-            self.book.select(self.analysis_page)
+            self.show_tool(self.analysis_page)
             self._log("已载入同步配置；请选择实际配对的 EMG CSV、视频和 LED 区域。")
         except Exception as exc:
             messagebox.showerror("样例载入失败", str(exc), parent=self)
@@ -486,15 +543,16 @@ class NeuroMotionApp(tk.Tk):
             messagebox.showerror("配置载入失败", str(exc), parent=self)
 
     def _scroll_form(self, event) -> str | None:
-        if event.widget.winfo_class() in ("Text", "Treeview", "TCombobox"):
+        if event.widget.winfo_class() in ("Text", "Treeview", "TCombobox", "Listbox"):
             return None
-        for page in (self.analysis_page, self.calibration_page, self.live_tab, self.video_page):
-            if self.book.select() == str(page) and str(event.widget).startswith(str(page)):
-                top, bottom = page.canvas.yview()
-                if top > 0 or bottom < 1:
-                    page.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        widget = event.widget
+        while widget is not None:
+            if isinstance(widget, ScrollablePage):
+                if widget.canvas.yview() != (0.,1.):
+                    widget.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
                     return "break"
-        return None
+                break
+            widget = getattr(widget,'master',None)
 
     def _save_config(self) -> None:
         try:
@@ -527,6 +585,7 @@ class NeuroMotionApp(tk.Tk):
             messagebox.showwarning("采集优先", "请先停止记录并断开串口预览，再运行离线任务。", parent=self)
             return
         self.busy = True
+        self.experiment_page.lock(True)
         self.cancel_event.clear()
         self.cancellable = cancellable
         self.cancel_button.state(["!disabled"] if cancellable else ["disabled"])
@@ -622,7 +681,7 @@ class NeuroMotionApp(tk.Tk):
             self.table_combo.configure(values=tables)
             self.table_name.set(tables[0] if tables else "")
             self._show_table()
-            self.book.select(self.results)
+            self.show_tool(self.results)
             self.after_idle(self._render_preview)
             return
         report = json.loads((directory / "alignment_report.json").read_text(encoding="utf-8-sig"))
@@ -652,7 +711,7 @@ class NeuroMotionApp(tk.Tk):
         self.table_combo.configure(values=tables)
         self.table_name.set(tables[0] if tables else "")
         self._show_table()
-        self.book.select(self.results)
+        self.show_tool(self.results)
         self.after_idle(self._render_preview)
 
     def _schedule_preview(self, _event=None) -> None:
@@ -742,11 +801,15 @@ class NeuroMotionApp(tk.Tk):
         try:
             while True:
                 kind, payload = self.events.get_nowait()
+                if kind == 'stage':
+                    self.experiment_page.stage(*payload)
+                    continue
                 if kind == "log":
                     self._log(str(payload))
                     self.status.set(str(payload))
                     continue
                 self.busy = False
+                self.experiment_page.lock(False)
                 self.progress.stop()
                 self.cancel_button.state(["disabled"])
                 self._update_controls()
@@ -763,7 +826,31 @@ class NeuroMotionApp(tk.Tk):
                 else:
                     result = payload.get("result") or {}
                     message = "处理完成"
-                    if "rms_reprojection_px" in result:
+                    if 'inventory' in result:
+                        self.experiment_page.scanned(result['inventory'])
+                        message = '配对完成 · 选择预览并勾选处理对象'
+                    elif 'checks' in result:
+                        self.experiment_page.checked_job(result['checks'])
+                        message = '运行前检查完成'
+                    elif result.get('experiment_intrinsics'):
+                        self.experiment_page.dirty = True
+                        self.experiment_page.settings['intrinsics'] = result['experiment_intrinsics']
+                        message = f"内参完成 · RMS {result['rms_reprojection_px']:.3f} px"
+                    elif result.get('status') == 'trial_export_complete':
+                        message = 'Trial 时间表已导出 · ' + result['path']
+                    elif isinstance(result.get('blocks'), dict):
+                        self.experiment_page.finished(result)
+                        if result.get('report_path'):
+                            self._log('运行报告 · '+result['report_path'])
+                        blocks = list(result['blocks'].values())
+                        message = f"预处理完成 · {sum(b['status']=='complete' for b in blocks)}/{len(blocks)} 个 Block"
+                        if result.get('status')=='cancelled':
+                            message = '已取消 · 本轮进度见运行报告'
+                        if result.get('dataset_directory'):
+                            self._log('数据集目录 · '+result['dataset_directory'])
+                    elif result.get('status') == 'experiment_package_complete':
+                        message = '数据集打包完成 · ' + result['directory']
+                    elif "rms_reprojection_px" in result:
                         message = f"相机内参完成 · RMS {result['rms_reprojection_px']:.3f} px"
                     elif "rms_reprojection_mm" in result:
                         message = f"平面标定完成 · RMS {result['rms_reprojection_mm']:.3f} mm"
@@ -786,16 +873,25 @@ class NeuroMotionApp(tk.Tk):
                     self._log(message)
         except queue.Empty:
             pass
-        self._pump_id = self.after(100, self._pump)
+        finally:
+            self._pump_id = self.after(100, self._pump)
 
     def _close(self) -> None:
-        if self.busy and not messagebox.askyesno("正在处理", "当前任务尚未完成，关闭窗口将中断本次处理。是否关闭？", parent=self):
+        if self.busy:
+            if self.cancellable and messagebox.askyesno('任务运行中','取消并等待任务退出？',parent=self):
+                self._cancel()
+            else:
+                self.status.set('请等待当前任务结束后关闭')
+            return
+        if not self.experiment_page.discard():
             return
         if self.live_page.active and not messagebox.askyesno("采集正在运行", "关闭窗口会结束并保存当前记录。是否关闭？", parent=self):
             return
         try:
             self.live_page.shutdown()
-            self.replay_page.shutdown()
+            if self.book is not None:
+                self.replay_page.shutdown()
+            self.trial_page.shutdown()
         except Exception as exc:
             messagebox.showerror("记录尚未安全关闭", str(exc), parent=self)
             return

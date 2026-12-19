@@ -155,7 +155,7 @@ class ReplayPage(ttk.Frame):
         self.path.set(str(engine.root))
         self.slider.configure(from_=engine.start, to=engine.end)
         self.render(engine.start)
-        self.host.book.select(self)
+        self.host.show_tool(self)
 
     def _slider(self, value):
         if self.setting_slider or not self.engine or self.host.live_page.active or self.host.busy:

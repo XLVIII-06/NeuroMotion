@@ -66,7 +66,7 @@ class LiveAcquisitionPage(ttk.Frame):
         self.summary = tk.StringVar(value="未连接 · 自动识别双通道 v1 / 四通道 v2 · 1000 Hz、921600 baud")
         self.clock_info = tk.StringVar()
         self.data_status = tk.StringVar(value="连接后等待 MCU 输出；实验开始时请手动复位 MCU。")
-        self.file_status = tk.StringVar(value="记录后自动把本次 CSV 交给时间对齐页。实验开始前请先记录，再手动复位 MCU。")
+        self.file_status = tk.StringVar(value="记录结束后显示 CSV 路径。实验开始前请先记录，再手动复位 MCU。")
         self.error_seen = ""
         self._build()
         self.refresh_ports()
@@ -496,10 +496,24 @@ class LiveAcquisitionPage(ttk.Frame):
                                          plot_window_s=self.axes.window_s)
         self._accept_epoch(state)
         active, recording = self.active, state["state"] == "recording"
+        idle = (state['state'],state['plot_epoch'],self.operating,self.host.busy,
+                self.winfo_ismapped(),state['error'],state['samples'],self.controller.last_record_dir)
+        if not active and not self.operating and getattr(self,'_idle_stamp',None)==idle:
+            self.timer = self.after(80, self._tick)
+            return
+        self._idle_stamp = None if active else idle
         disabled = self.operating or self.host.busy
         for button, allowed in ((self.connect_button, not active), (self.disconnect_button, active),
                                 (self.start_button, active and not recording), (self.stop_button, recording), (self.apply_button, active)):
             button.state(["!disabled"] if allowed and not disabled else ["disabled"])
+        stop = getattr(self.host,'live_stop',None)
+        if stop is not None:
+            if recording and not stop.winfo_manager():
+                self.host.cancel_button.pack_forget()
+                stop.pack(before=self.host.progress,side='right')
+            elif not recording and stop.winfo_manager():
+                stop.pack_forget()
+                self.host.cancel_button.pack(before=self.host.progress,side='right',padx=5)
         source_label = {"serial": "真实串口", "simulated": "模拟输入", "simulated_four_channel": "四通道模拟", "binary_replay": "二进制回放"}.get(state["source"].get("kind"), "未选择输入")
         self.summary.set(f"{source_label} · {state['state']} · 接收 {state['samples']} · 已保存 {state['recorded_samples']} · 序号缺口 {state['index_gaps']} · 帧错误 {state['frame_errors']} · 固件丢样 {state.get('firmware_dropped_latest', 0)} · 起始标志 {state['start_marker']}")
         if state.get("channel_count")==4:
@@ -516,7 +530,7 @@ class LiveAcquisitionPage(ttk.Frame):
                 self.host.emg.set(str(path))
                 self.host.output.set(str(self.notified_directory / "analysis" / f"run_{datetime.now():%Y%m%d_%H%M%S}"))
                 self.file_status.set(f"已保存：{path}")
-                self.host._log(f"本次 EMG 已交给时间对齐页：{path}")
+                self.host._log(f"本次 EMG 已保存：{path}")
         stamp = (state["plot_epoch"], state["history_bounds_s"] if self.frozen_data is None else "frozen",
                  self.pause.get(), self.axes.follow, self.mode.get())
         if self.winfo_ismapped() and stamp != self._last_plot_stamp:

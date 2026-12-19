@@ -91,7 +91,7 @@ class BLPage(ttk.Frame):
         self._fill_table()
         times = summary['preview_time_s']
         self.plot.draw(times, summary['preview_uv'], x_limits=(times[0], times[-1]), unit='mV')
-        self.host.book.select(self)
+        self.host.show_tool(self)
 
     def _fill_table(self):
         self.table.delete(*self.table.get_children())

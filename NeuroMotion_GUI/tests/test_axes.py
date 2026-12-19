@@ -442,22 +442,31 @@ class TkAxisTests(unittest.TestCase):
 
 class PageScrollTests(unittest.TestCase):
     def test_plot_wheel_stops_page_scroll_and_outside_wheel_still_scrolls(self):
+        from neuromotion.package_check import pump_until
+
         app = NeuroMotionApp()
         app.attributes("-alpha", 0)
+        def dispatch():
+            stop = time.monotonic()+.06
+            pump_until(app, lambda: time.monotonic() >= stop, 2, [])
         try:
-            app.update()
+            app.navigation.select(app.live_tab)
             page = app.live_page
             scroll = app.live_tab.canvas
-            scroll.yview_moveto(.4)
-            app.update()
-            before = scroll.yview()
             surface = page.traces[0].surface
+            # A timer can expire before Windows maps the tab, leaving a one-pixel
+            # viewport. Measure yview only after both the plot and page have a size.
+            pump_until(app, lambda: surface.winfo_ismapped() and surface.winfo_width() > 100
+                       and scroll.winfo_height() > 1, 5, [])
+            scroll.yview_moveto(.4)
+            dispatch()
+            before = scroll.yview()
             surface.event_generate("<MouseWheel>", delta=-120, x=100, y=30)
-            app.update()
+            dispatch()
             self.assertEqual(scroll.yview(), before)
             page.window_box.event_generate("<MouseWheel>", delta=120)  # Combobox intentionally ignored by host.
             page.event_generate("<MouseWheel>", delta=120)
-            app.update()
+            dispatch()
             self.assertLess(scroll.yview()[0], before[0])
         finally:
             with patch("tkinter.messagebox.askyesno", return_value=True):

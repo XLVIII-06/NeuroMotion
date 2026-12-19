@@ -60,6 +60,7 @@ def main(argv=None):
     parser.add_argument("--channels", type=int, choices=[2,4], default=2)
     parser.add_argument('--bl-csv', type=Path, help='Optional local BL preview check')
     parser.add_argument('--replay-result', type=Path, help='Optional derived result including stimulus events')
+    parser.add_argument('--experiment-dataset', type=Path, help='Optional prepared experiment replay check')
     args = parser.parse_args(argv)
     if not np.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("Duration must be positive")
@@ -103,6 +104,8 @@ def main(argv=None):
         errors = []
         app.report_callback_exception = lambda kind, value, tb: errors.append(f"{kind.__name__}: {value}")
         page = app.live_page
+        app.navigation.add(app.live_tab)
+        app.navigation.select(app.live_tab)
         controller = page.controller
         if Path(page.root_dir.get()) != app_root() / "sessions" or not Path(app.output.get()).is_relative_to(app_root()):
             raise AssertionError("Writable experiment paths escaped the EXE directory")
@@ -155,7 +158,7 @@ def main(argv=None):
             raise AssertionError("Actual live plots or Tk callbacks failed")
         report.update(status="passed", saved_samples=len(table), csv_binary_equal=True, plots=waveform_items,
                       channel_count=state.get('channel_count',2),native_records=len(samples),
-                      page_count=len(app.book.tabs()), video_frames=decoded, template=str(template),
+                      page_count=len(app.navigation.tabs()), video_frames=decoded, template=str(template),
                       board_spec=board, frame_errors=acquisition["frame_errors"], index_gaps=state["index_gaps"])
         if args.bl_csv:
             from .bl_ui import preview_bl
@@ -180,12 +183,22 @@ def main(argv=None):
                                         'index_schema_version': replay.engine.manifest['schema_version'],
                                         'video_size': [replay.canvas.winfo_width(), replay.canvas.winfo_height()],
                                         'position_table_height': replay.positions.winfo_height()}
+        if args.experiment_dataset:
+            app.navigation.select(app.trial_page)
+            app.trial_page.open(args.experiment_dataset)
+            settled_at = time.monotonic()+.2
+            pump_until(app, lambda: time.monotonic() >= settled_at, 5, errors)
+            if not len(app.trial_page.data['indices']) or app.trial_page.raw_frame is None:
+                raise AssertionError('Prepared experiment replay could not decode a frame')
+            report['experiment_replay'] = len(app.trial_page.rows)
     except Exception:
         report.update(status="failed", error=traceback.format_exc())
     finally:
         if app is not None:
+            app.trial_page.shutdown()
             app.live_page.shutdown()
-            app.replay_page.shutdown()
+            if app.book is not None:
+                app.replay_page.shutdown()
             app.destroy()
         write_json(folder / "package_check.json", report)
     return 0 if report["status"] == "passed" else 1
