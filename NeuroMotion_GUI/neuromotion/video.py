@@ -215,7 +215,8 @@ def scan_video_led(
             high = float(np.searchsorted(weights, 0.99 * count))
             threshold = (otsu + high) / 2
         elif threshold_strategy == "otsu":
-            threshold = float(otsu)
+            # Histogram bins through otsu belong to the lower class.
+            threshold = float(otsu + 1)
         else:
             close_mapping(records)
             raise VideoInputError("threshold_strategy must be otsu or otsu_high_margin")
