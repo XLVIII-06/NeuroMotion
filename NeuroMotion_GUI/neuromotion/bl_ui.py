@@ -4,6 +4,7 @@ from datetime import datetime
 import math
 from pathlib import Path
 import tkinter as tk
+from .ui_layout import Scroller, Flow
 from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
@@ -34,23 +35,26 @@ def preview_bl(path, parameters=None, cancel_event=None):
 class BLPage(ttk.Frame):
     def __init__(self, parent, host):
         super().__init__(parent, padding=12)
+        scroll_area = Scroller(self)
+        scroll_area.pack(fill='both',expand=True)
+        form = scroll_area.content
         self.host = host
         self.events = []
         self.summary = tk.StringVar(value='导入第二通道 TTL 和单脉冲开始标注；电流为设定值 mA。')
         self.width = tk.StringVar()
         self.notes = tk.StringVar()
-        self.columnconfigure(1, weight=1)
+        form.columnconfigure(1, weight=1)
         for row, (label, variable) in enumerate([('BL TTL / 事件 CSV', host.bl_csv), ('纸面参数表（可选）', host.stimulus_parameters)]):
-            ttk.Label(self, text=label).grid(row=row, column=0, sticky='w', padx=5)
-            ttk.Entry(self, textvariable=variable).grid(row=row, column=1, sticky='ew', pady=4)
-            host._button(self, '选择 CSV', lambda v=variable: self._browse(v)).grid(row=row, column=2, padx=5)
-        host._button(self, '读取并预览', self.load, primary=True).grid(row=2, column=0, pady=6)
-        host._button(self, '保存参数表', self.save).grid(row=2, column=2)
-        ttk.Label(self, textvariable=self.summary, wraplength=1100).grid(row=3, column=0, columnspan=3, sticky='w', pady=5)
-        self.plot = TraceCanvas(self, 'BL TTL', '#0f9e82')
+            ttk.Label(form, text=label).grid(row=row, column=0, sticky='w', padx=5)
+            ttk.Entry(form, textvariable=variable).grid(row=row, column=1, sticky='ew', pady=4)
+            host._button(form, '选择 CSV', lambda v=variable: self._browse(v)).grid(row=row, column=2, padx=5)
+        host._button(form, '读取并预览', self.load, primary=True).grid(row=2, column=0, pady=6)
+        host._button(form, '保存参数表', self.save).grid(row=2, column=2)
+        ttk.Label(form, textvariable=self.summary, wraplength=1100).grid(row=3, column=0, columnspan=3, sticky='w', pady=5)
+        self.plot = TraceCanvas(form, 'BL TTL', '#0f9e82')
         self.plot.grid(row=4, column=0, columnspan=3, sticky='ew')
-        frame = ttk.Frame(self); frame.grid(row=5, column=0, columnspan=3, sticky='nsew', pady=8)
-        self.rowconfigure(5, weight=1)
+        frame = ttk.Frame(form); frame.grid(row=5, column=0, columnspan=3, sticky='nsew', pady=8)
+        form.rowconfigure(5, weight=1)
         columns = ('time', 'current', 'width', 'notes', 'raw')
         self.table = ttk.Treeview(frame, columns=columns, show='headings', height=6)
         for key, name, width in zip(columns, ['BL 时间 s', '设定电流 mA', '脉宽 ms', '纸面备注', 'CSV 原文'], [110, 130, 100, 200, 280]):
@@ -58,14 +62,14 @@ class BLPage(ttk.Frame):
         scroll = ttk.Scrollbar(frame, command=self.table.yview); self.table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y'); self.table.pack(fill='both', expand=True)
         self.table.bind('<<TreeviewSelect>>', self._selected)
-        editor = ttk.Frame(self); editor.grid(row=6, column=0, columnspan=3, sticky='ew')
-        ttk.Label(editor, text='脉宽 ms（空白＝未知）').pack(side='left')
-        ttk.Entry(editor, textvariable=self.width, width=10).pack(side='left', padx=5)
-        ttk.Label(editor, text='备注').pack(side='left')
-        ttk.Entry(editor, textvariable=self.notes, width=24).pack(side='left', padx=5)
-        host._button(editor, '更新选中事件', self.apply_selected).pack(side='left', padx=4)
-        host._button(editor, '脉宽应用全部', self.apply_all).pack(side='left')
-        ttk.Label(self, text='事件时间仍是软件标注，未校准实际刺激输出延迟。保存参数后可在“时间对齐”中复用。', foreground='#64748b').grid(row=7, column=0, columnspan=3, sticky='w', pady=6)
+        editor = Flow(form); editor.grid(row=6, column=0, columnspan=3, sticky='ew')
+        ttk.Label(editor, text='脉宽 ms（空白＝未知）')
+        ttk.Entry(editor, textvariable=self.width, width=10)
+        ttk.Label(editor, text='备注')
+        ttk.Entry(editor, textvariable=self.notes, width=24)
+        host._button(editor, '更新选中事件', self.apply_selected)
+        host._button(editor, '脉宽应用全部', self.apply_all)
+        ttk.Label(form, text='事件时间仍是软件标注，未校准实际刺激输出延迟。保存参数后可在“时间对齐”中复用。', wraplength=580, foreground='#64748b').grid(row=7, column=0, columnspan=3, sticky='w', pady=6)
 
     def _browse(self, variable):
         path = filedialog.askopenfilename(parent=self, filetypes=[('CSV', '*.csv')])

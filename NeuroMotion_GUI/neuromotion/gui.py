@@ -25,26 +25,13 @@ from .paths import app_root, resource_path
 
 
 PROJECT_ROOT = app_root()
-BLUE = "#2563eb"
-INK = "#18283d"
-MUTED = "#64748b"
-BACKGROUND = "#f3f6fa"
+BLUE = "#165DB3"
+INK = "#172B40"
+MUTED = "#465D73"
+BACKGROUND = "#F4F7FA"
 
 
-class ScrollablePage(ttk.Frame):
-    """Keep the input forms usable on smaller screens and at larger font sizes."""
-
-    def __init__(self, parent) -> None:
-        super().__init__(parent)
-        self.canvas = tk.Canvas(self, background=BACKGROUND, highlightthickness=0, height=460)
-        scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.content = ttk.Frame(self.canvas, padding=(14, 12))
-        window = self.canvas.create_window(0, 0, window=self.content, anchor="nw")
-        self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(window, width=event.width))
-        self.content.bind("<Configure>", lambda _: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+from .ui_layout import Scroller as ScrollablePage, Navigation
 
 
 def open_local(path: str | Path) -> None:
@@ -129,21 +116,26 @@ class NeuroMotionApp(tk.Tk):
         style.configure(".", font=("Microsoft YaHei UI", 9), foreground=INK)
         style.configure("TFrame", background=BACKGROUND)
         style.configure("TLabel", background=BACKGROUND)
+        style.configure("Section.TLabel", foreground=BLUE,font=("Microsoft YaHei UI",10,"bold"))
         style.configure("Muted.TLabel", foreground=MUTED)
         style.configure("Title.TLabel", font=("Microsoft YaHei UI", 23, "bold"))
         style.configure("TLabelframe", background=BACKGROUND, bordercolor="#dce4ee", relief="solid")
         style.configure("TLabelframe.Label", background=BACKGROUND, foreground=INK, font=("Microsoft YaHei UI", 10, "bold"))
-        style.configure("TButton", padding=(12, 6), background="#ffffff", bordercolor="#dce4ee")
+        style.configure("TButton", width=0, padding=(10, 5), background="#ffffff", bordercolor="#dce4ee")
         style.map("TButton", background=[("active", "#eaf0f9")])
         style.configure("Accent.TButton", background=BLUE, foreground="white", bordercolor=BLUE, padding=(20, 8))
         style.map("Accent.TButton", background=[("disabled", "#94a3b8"), ("active", "#1d4ed8")], foreground=[("disabled", "#ffffff")])
         style.configure("TEntry", padding=5, fieldbackground="white", bordercolor="#dce4ee")
         style.configure("TCheckbutton", background=BACKGROUND)
         style.configure("TNotebook", background=BACKGROUND, borderwidth=0)
-        style.configure("TNotebook.Tab", padding=(20, 9), background="#e7edf5")
-        style.map("TNotebook.Tab", background=[("selected", "#ffffff")], foreground=[("selected", BLUE)])
+        style.configure("TNotebook.Tab", padding=(12, 8), background="#e7edf5")
+        # Clam normally changes the selected tab's margin and padding.
+        style.map("TNotebook.Tab", expand=[("selected", "0"), ("!selected", "0")],
+                  padding=[("selected", "12 8"), ("!selected", "12 8")],
+                  background=[("selected", BLUE), ("active", "#d7e6f8")],
+                  foreground=[("selected", "white"), ("!selected", INK)])
         style.configure("Metric.TLabel", font=("Microsoft YaHei UI", 19, "bold"), foreground=BLUE)
-        style.configure("Treeview", rowheight=27, fieldbackground="white", background="white")
+        style.configure("Treeview", rowheight=self.tk.call("font","metrics","TkDefaultFont","-linespace")+12, fieldbackground="white", background="white")
         style.configure("Treeview.Heading", font=("Microsoft YaHei UI", 9, "bold"), padding=5)
 
     def _button(self, parent, text: str, command: Callable, *, primary: bool = False) -> ttk.Button:

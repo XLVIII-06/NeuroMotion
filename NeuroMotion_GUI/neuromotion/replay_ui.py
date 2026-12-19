@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
+from .ui_layout import Scroller, Flow
 from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 
@@ -18,6 +19,9 @@ from .result_store import export_replay_package, relocate_video
 class ReplayPage(ttk.Frame):
     def __init__(self, parent, host):
         super().__init__(parent, padding=12)
+        scroll_area = Scroller(self)
+        scroll_area.pack(fill='both',expand=True)
+        form = scroll_area.content
         self.host = host
         self.engine = None
         self.playing = False
@@ -29,45 +33,46 @@ class ReplayPage(ttk.Frame):
         self.speed = tk.StringVar(value="1")
         self.mode = tk.StringVar(value="原始 / 保存值")
         self.status = tk.StringVar(value="载入成功对齐的结果目录，建立索引后可同步查看视频和各通道 EMG。")
-        bar = ttk.Frame(self)
+        bar = Flow(form)
         bar.pack(fill="x", pady=(0, 8))
-        ttk.Entry(bar, textvariable=self.path).pack(side="left", fill="x", expand=True)
-        host._button(bar, "选择结果", self._browse).pack(side="left", padx=6)
-        host._button(bar, "载入当前结果", self.load_current).pack(side="left", padx=6)
-        host._button(bar, "载入回放", self.load).pack(side="left")
-        host._button(bar, "重新定位视频", self.relocate).pack(side="left", padx=5)
-        host._button(bar, "打包回放", self.package).pack(side="left")
-        controls = ttk.Frame(self)
+        ttk.Entry(bar, textvariable=self.path)
+        host._button(bar, "选择结果", self._browse)
+        host._button(bar, "载入当前结果", self.load_current)
+        host._button(bar, "载入回放", self.load)
+        host._button(bar, "重新定位视频", self.relocate)
+        host._button(bar, "打包回放", self.package)
+        controls = Flow(form)
         controls.pack(fill="x", pady=(0, 8))
-        ttk.Button(controls, text="播放 / 暂停", command=self.toggle).pack(side="left")
-        ttk.Button(controls, text="上一帧", command=lambda: self.step(-1)).pack(side="left", padx=5)
-        ttk.Button(controls, text="下一帧", command=lambda: self.step(1)).pack(side="left")
-        ttk.Label(controls, text="倍率").pack(side="left", padx=(20, 5))
+        ttk.Button(controls, text="播放 / 暂停", command=self.toggle)
+        ttk.Button(controls, text="上一帧", command=lambda: self.step(-1))
+        ttk.Button(controls, text="下一帧", command=lambda: self.step(1))
+        ttk.Label(controls, text="倍率")
         speed = ttk.Combobox(controls, textvariable=self.speed, values=["0.25", "0.5", "1", "2"], state="readonly", width=5)
-        speed.pack(side="left")
         speed.bind("<<ComboboxSelected>>", lambda _: self._restart_clock())
         mode = ttk.Combobox(controls, textvariable=self.mode, values=["原始 / 保存值", "滤波"], state="readonly", width=14)
-        mode.pack(side="left", padx=12)
         mode.bind("<<ComboboxSelected>>", lambda _: self.render(self.snapshot["common_time_s"]) if self.snapshot else None)
-        ttk.Button(controls, text="上一刺激", command=lambda: self.jump_event(-1)).pack(side='left')
-        ttk.Button(controls, text="下一刺激", command=lambda: self.jump_event(1)).pack(side='left', padx=5)
-        self.slider = ttk.Scale(self, orient="horizontal", from_=0, to=1, command=self._slider)
+        ttk.Button(controls, text="上一刺激", command=lambda: self.jump_event(-1))
+        ttk.Button(controls, text="下一刺激", command=lambda: self.jump_event(1))
+        self.slider = ttk.Scale(form, orient="horizontal", from_=0, to=1, command=self._slider)
         self.slider.pack(fill="x", pady=(0, 6))
         self.slider.bind("<ButtonPress-1>", lambda _: self.pause())
-        ttk.Label(self, textvariable=self.status, wraplength=1050, foreground="#64748b").pack(fill="x", pady=(0, 6))
-        body = ttk.Frame(self)
+        ttk.Label(form, textvariable=self.status, wraplength=1050, foreground="#64748b").pack(fill="x", pady=(0, 6))
+        body = ttk.Frame(form)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=3)
         body.columnconfigure(1, weight=2)
         body.rowconfigure(0, weight=1)
         left = ttk.Frame(body)
         left.grid(row=0, column=0, sticky='nsew', padx=(0, 10))
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(0, weight=1)
         self.canvas = tk.Canvas(left, background="#101b2b", height=300, highlightthickness=0)
-        self.canvas.pack(fill='both', expand=True)
+        self.canvas.grid(row=0, column=0, sticky='nsew')
         self.canvas.bind("<Configure>", lambda _: self._paint_image())
-        ttk.Label(left, text='刺激标注（设定电流；双击跳转，灰色行不在共同覆盖内）').pack(anchor='w', pady=(5, 0))
+        ttk.Label(left, text='刺激标注（设定电流；双击跳转，灰色行不在共同覆盖内）').grid(
+            row=1, column=0, sticky='w', pady=(5, 0))
         event_host = ttk.Frame(left)
-        event_host.pack(fill='x')
+        event_host.grid(row=2, column=0, sticky='ew')
         self.event_table = ttk.Treeview(event_host, columns=('time', 'current', 'width', 'state'), show='headings', height=5)
         for key, name, width in zip(('time', 'current', 'width', 'state'), ('公共时间 s', '设定 mA', '脉宽 ms', '状态 / 备注'), (105, 85, 85, 220)):
             self.event_table.heading(key, text=name)

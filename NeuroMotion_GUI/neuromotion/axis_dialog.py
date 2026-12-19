@@ -6,6 +6,7 @@ from copy import deepcopy
 import tkinter as tk
 from tkinter import ttk
 
+from .ui_layout import Scroller
 from .axes import YAxisSettings, validate_limits, validate_window
 
 
@@ -19,7 +20,7 @@ class AxisSettingsDialog(tk.Toplevel):
         self.page = page
         self.title("实时采集 · 坐标设置")
         self.transient(page.winfo_toplevel())
-        self.resizable(False, False)
+        self.maxsize(self.winfo_screenwidth()-40,self.winfo_screenheight()-90)
         self.draft = deepcopy(page.axes)
         self.error = tk.StringVar()
         self.follow = tk.BooleanVar(value=self.draft.follow)
@@ -30,8 +31,9 @@ class AxisSettingsDialog(tk.Toplevel):
         self.begin = tk.StringVar(value=f"{self.draft.x_limits[0] * scale:.12g}")
         self.end = tk.StringVar(value=f"{self.draft.x_limits[1] * scale:.12g}")
         self.linked = tk.BooleanVar(value=self.draft.linked)
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill="both", expand=True)
+        area = Scroller(self,width=635,height=620,padding=12)
+        frame = area.content
+        self.bind('<MouseWheel>',lambda event:area.canvas.yview_scroll(-1 if event.delta>0 else 1,'units'))
         x = ttk.LabelFrame(frame, text="共享横轴 · 自 MCU 本轮会话开始计时", padding=10)
         x.pack(fill="x")
         ttk.Checkbutton(x, text="实时跟随（取消后使用手动起止时间）", variable=self.follow).grid(row=0, column=0, columnspan=4, sticky="w")
@@ -59,8 +61,9 @@ class AxisSettingsDialog(tk.Toplevel):
         self._enable_editors()
         ttk.Label(frame, text="手动输入单位只用于数值换算；显示单位可单独固定或自动切换。\nTTL 固定为 0 / 1。显示设置仅保留在本次程序运行中。", foreground="#64748b").pack(anchor="w", pady=6)
         ttk.Label(frame, textvariable=self.error, foreground="#b91c1c", wraplength=620).pack(fill="x", pady=5)
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x")
+        buttons = ttk.Frame(self)
+        buttons.pack(side='bottom',fill="x",pady=5)
+        area.pack(fill='both',expand=True)
         ttk.Button(buttons, text="应用", command=self.apply).pack(side="right", padx=6)
         ttk.Button(buttons, text="关闭", command=self.destroy).pack(side="right")
         self.bind("<Escape>", lambda _: self.destroy())
