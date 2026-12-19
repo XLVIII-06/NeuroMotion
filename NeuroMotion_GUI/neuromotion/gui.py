@@ -172,6 +172,9 @@ class NeuroMotionApp(tk.Tk):
         self.trial_page = TrialPage(self.navigation, self)
         self.navigation.add(self.experiment_page, text="数据预处理")
         self.navigation.add(self.trial_page, text="数据集回看")
+        from .camera.page import CameraPage
+        self.camera_page = CameraPage(self.navigation, self)
+        self.navigation.add(self.camera_page, text='相机录制')
         self.live_tab = ScrollablePage(self.navigation)
         self.live_page = LiveAcquisitionPage(self.live_tab.content, self)
         self.live_page.pack(fill='both', expand=True)
@@ -887,7 +890,10 @@ class NeuroMotionApp(tk.Tk):
             return
         if self.live_page.active and not messagebox.askyesno("采集正在运行", "关闭窗口会结束并保存当前记录。是否关闭？", parent=self):
             return
+        if self.camera_page.recording and not messagebox.askyesno('相机录制中','停止录像并保存后退出？',parent=self):
+            return
         try:
+            self.camera_page.shutdown()
             self.live_page.shutdown()
             if self.book is not None:
                 self.replay_page.shutdown()

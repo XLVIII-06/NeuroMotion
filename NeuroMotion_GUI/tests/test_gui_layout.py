@@ -22,8 +22,8 @@ class LayoutTest(unittest.TestCase):
         errors = []
         app.report_callback_exception = lambda *args: errors.append(str(args))
         app.update()
-        tabs = app.navigation.tabs()[:3]
-        self.assertEqual([app.navigation.tab(t,'text') for t in tabs],['数据预处理','数据集回看','设置'])
+        tabs = app.navigation.tabs()[:4]
+        self.assertEqual([app.navigation.tab(t,'text') for t in tabs],['数据预处理','数据集回看','相机录制','设置'])
         self.assertEqual(app.navigation.select(),tabs[0])
         def geometry():
             return (app.nametowidget(app.navigation.select()).winfo_y(),

@@ -2,10 +2,11 @@
 from pathlib import Path
 
 root = Path(SPECPATH)
+camera_sdk = root / "neuromotion/camera/Nori_Xvision_API_x64.dll"
 a = Analysis(
     [str(root / "NeuroMotion.pyw")],
     pathex=[str(root)],
-    binaries=[],
+    binaries=[(str(camera_sdk), "neuromotion/camera")] if camera_sdk.exists() else [],
     datas=[(str(root / "config.sync-template.json"), "."),
            (str(root / "config.full-example.json"), "."),
            (str(root / "calibration/board_spec.json"), "calibration")],

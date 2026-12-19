@@ -78,6 +78,10 @@ def main(argv=None):
         axis.plot([0, 1, 2], [0, 1, 0])
         figure.savefig(folder / "plot.png")
         plt.close(figure)
+        from .camera import nori
+        if nori.SDK.is_file():
+            nori.bind()
+            report['camera_sdk'] = True
         movie = folder / "decoder_test.avi"
         writer = cv2.VideoWriter(str(movie), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
         if not writer.isOpened():

@@ -13,6 +13,11 @@ def main() -> None:
         if len(sys.argv) > 1 and sys.argv[1] == "--smoke-test":
             from neuromotion.package_check import main as check_package
             raise SystemExit(check_package(sys.argv[2:]))
+        if len(sys.argv) > 1 and sys.argv[1] == "--camera":
+            import runpy
+            sys.argv.pop(1)
+            runpy.run_module("neuromotion.camera.recorder", run_name="__main__")
+            return
         from neuromotion.gui import launch
         launch()
     except Exception:
