@@ -18,6 +18,7 @@ from .storage import RecordBuffer, close_mapping
 
 SAMPLE_DTYPE = np.dtype([('sequence', 'i8'), ('time_us', 'i8'), ('ttl_mv', 'f8')])
 STIMULATE = re.compile(r'^Stimulate\s*:\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*mA\s*$', re.I)
+BURST = re.compile(r'^Stimulate\s*:\s*([+-]?\d+(?:\.\d+)?)\s*mA\s*,\s*(\d+(?:\.\d+)?)\s*Hz\s*,\s*([1-9]\d*)\s*c\s*$', re.I)
 
 
 class BLInputError(ValueError):
@@ -69,16 +70,20 @@ class BLRecording:
                 'event_semantics': 'single_pulse_start_annotation'}
 
 
-def load_bl422(path: str | Path, *, parameters_path: str | Path | None = None, cancel_event=None) -> BLRecording:
-    path = Path(path)
+def csv_encoding(path: Path) -> str:
     with path.open('rb') as stream:
         prefix = stream.read(65536)
     try:
         codecs.getincrementaldecoder('utf-8-sig')().decode(prefix, final=False)
-        encoding = 'utf-8-sig'
+        return 'utf-8-sig'
     except UnicodeDecodeError:
         codecs.getincrementaldecoder('gb18030')().decode(prefix, final=False)
-        encoding = 'gb18030'
+        return 'gb18030'
+
+
+def load_bl422(path: str | Path, *, parameters_path: str | Path | None = None, cancel_event=None) -> BLRecording:
+    path = Path(path)
+    encoding = csv_encoding(path)
     owner = TemporaryDirectory(prefix='neuromotion_bl_')
     buffer = RecordBuffer(SAMPLE_DTYPE, Path(owner.name)/'samples.bin')
     samples = None
@@ -99,8 +104,17 @@ def load_bl422(path: str | Path, *, parameters_path: str | Path | None = None, c
             if header is None:
                 raise BLInputError('BL header with 序号 and 时间 was not found')
             ttl = next((i for i, s in enumerate(header) if re.fullmatch(r'2通道数据\s*\(mV\)', s)), None)
+            split_header = ttl is None
+            if split_header:
+                names = next(reader, [])
+                units = next(reader, [])
+                candidates = [i for i, (name, unit) in enumerate(zip(names, units))
+                              if name.strip().upper() == 'TTL' and unit.strip() == '(mV)'
+                              and i < len(header) and re.fullmatch(r'\d+\s*通道', header[i])]
+                if len(candidates) == 1:
+                    ttl = candidates[0]
             if ttl is None or '事件' not in header:
-                raise BLInputError('BL import requires 2通道数据(mV) and 事件; ELE is not imported')
+                raise BLInputError('BL import requires a TTL channel in mV and an event column')
             text = '\n'.join(preamble)
             rate = re.search(r'采样率\s*[:：]\s*([\d.]+)\s*Hz', text, re.I)
             count = re.search(r'总共\s*(\d+)\s*个数据点', text)
@@ -113,13 +127,20 @@ def load_bl422(path: str | Path, *, parameters_path: str | Path | None = None, c
             seq_col, time_col, event_col = (header.index(k) for k in ('序号', '时间', '事件'))
             first_seq = first_time = previous = None
             actual = 0
+            repaired_rows = []
             for row in reader:
                 if cancel_event is not None and actual % 4096 == 0 and cancel_event.is_set():
                     raise InterruptedError('BL import cancelled')
                 if not row or all(not c.strip() for c in row):
                     continue
                 try:
-                    if len(row) != len(header):
+                    annotation = row[event_col].strip() if len(row) == len(header) else None
+                    if len(row) > len(header) and event_col == len(header)-1:
+                        tail = ','.join(row[event_col:]).strip()
+                        if BURST.fullmatch(tail):
+                            annotation = tail
+                            repaired_rows.append(reader.line_num)
+                    if annotation is None:
                         raise BLInputError('Unexpected column count')
                     seq = int(row[seq_col].strip())
                     t = parse_time_us(row[time_col])
@@ -133,7 +154,6 @@ def load_bl422(path: str | Path, *, parameters_path: str | Path | None = None, c
                     if abs(t-first_time-(seq-first_seq)*1e6/fs) > 1.01:
                         raise BLInputError('Sample time disagrees with sequence and declared sample rate')
                     buffer.append((seq, t, value))
-                    annotation = row[event_col].strip()
                     if annotation:
                         match = STIMULATE.fullmatch(annotation)
                         current = float(match[1]) if match else None
@@ -154,6 +174,7 @@ def load_bl422(path: str | Path, *, parameters_path: str | Path | None = None, c
         metadata = {'source': info, 'encoding': encoding, 'sample_rate_hz': fs, 'declared_samples': declared,
                     'source_recording': origin[1].strip() if origin else None, 'ttl_column': header[ttl],
                     'voltage_unit': 'mV', 'first_sequence': first_seq, 'metadata_lines': preamble,
+                    'rejoined_event_rows': repaired_rows,
                     'storage': 'disk_backed_chunked'}
         recording = BLRecording(samples, events, metadata, owner)
         if parameters_path:
