@@ -36,7 +36,9 @@ manifest.csv 每个 Block 一行。按相对路径进入 Subject、Session、Blo
 
 ## 坐标和质量
 
-五点为 iliac_crest（髂嵴）、greater_trochanter（大转子）、lateral_knee（膝外侧）、lateral_malleolus（外踝）和 toe（趾部）。坐标列带 px 或 mm 后缀。质量值 0 表示缺失，1 表示已观测，2 表示重捕获但身份未确认。Block 的坐标系、标定和同步质量见 block_metadata.json。轨迹待确认时 Trial 的 eligible 值为 false。同步等级 A 为正常，B 为局部校正。sync_corrected 表示局部校正，video_gap 在帧行表示到下一帧有画面缺口，在脉冲行表示事件位于缺口中。空值表示未知。
+手动修正保存在 Block 的 marker_edits.json 中，以视频绝对帧号和关节点名称定位。回看与导出 Trial 时按顺序应用修正，pixel 为空表示人工判定缺失。timeline.csv、覆盖率与原始审核状态保留自动处理结果。
+
+五点为 iliac_crest（髂嵴）、greater_trochanter（大转子）、lateral_knee（膝外侧）、lateral_malleolus（外踝）和 toe（趾部）。坐标列带 px 或 mm 后缀。质量值 0 表示缺失，1 表示已观测，2 表示匹配置信度不足或重捕获后身份未确认。Block 的坐标系、标定和同步质量见 block_metadata.json。单帧分析请按各点质量筛选，Trial 的 eligible 不能代替逐帧检查。同步等级 A 为正常，B 为局部校正。sync_corrected 表示局部校正，video_gap 在帧行表示到下一帧有画面缺口，在脉冲行表示事件位于缺口中。空值表示未知。
 
 ## Trial 回看和导出
 
@@ -113,6 +115,12 @@ def _writer_lock(root):
         yield
 
 
+def marker_source(meta):
+    return dict(key=meta['key'], video=meta['video']['sha256'], frames=meta['frame_count'],
+                coordinates=meta['coordinate_system'],
+                intrinsics=meta['calibration'].get('intrinsics.json', {}).get('sha256'))
+
+
 def write_block(root, ids, metadata, arrays, trials, pulses, calibration, *, cancel_event=None):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -170,6 +178,14 @@ def write_block(root, ids, metadata, arrays, trials, pulses, calibration, *, can
             if not header.is_file():
                 (root/'README.md').write_text(README, encoding='utf-8')
                 write_json(header, dict(schema_version=VERSION, points=POINTS, time_unit='s', manifest='manifest.csv'))
+            if target.exists():
+                changes = target/'marker_edits.json'
+                if changes.exists():
+                    document = read_json(changes)
+                    if document['history']:
+                        if not meta['tracked'] or document['source'] != marker_source(meta):
+                            raise ValueError('已有手动修正与新视频或坐标系不匹配，请另选输出目录')
+                        shutil.copy2(changes, staged/changes.name)
             session_file = target.parent/'session_metadata.json'
             session = read_json(session_file) if session_file.is_file() else {}
             session.update(subject=ids['subject'], session=ids['session'])

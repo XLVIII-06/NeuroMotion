@@ -9,6 +9,7 @@ import numpy as np
 from .dataset_layout import VERSION, collect_pulses, read_json, read_manifest, trial_directory, within, write_block
 from .dataset_timeline import read_timeline, write_timeline
 from .experiment import VIDEO_SUFFIXES
+from .marker_edits import apply_points
 from .session import file_info, write_json
 
 
@@ -175,12 +176,13 @@ class TrialDataset:
         arrays = {name: values[selection].copy() for name, values in full.items()}
         if trial is not None:
             trial['pulses'] = [dict(p) for p in pulses if p['trial_id'] == trial_id]
+        edits = apply_points(assets, meta, arrays, start, stop)
         coords = arrays.get('mm' if meta['metric'] else 'pixel')
         mask = arrays['quality'] == 1 if coords is not None else None
         body = np.where((mask & mask[:, :1])[..., None], coords-coords[:, :1], np.nan) if coords is not None else None
         return dict(assets=assets, block=meta, trial=trial, indices=np.arange(start,stop),
                     relative_s=arrays['common']-trial['onset_s'] if trial else arrays['common'],
-                    body=body, mask=mask, **arrays)
+                    body=body, mask=mask, edits=edits, **arrays)
 
     def relocate(self, key, path):
         assets, meta = self.block(key)

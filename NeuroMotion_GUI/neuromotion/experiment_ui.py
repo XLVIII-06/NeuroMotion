@@ -14,6 +14,7 @@ from .experiment import DIRECTION_LABELS, VIDEO_FILE_TYPES, discover
 from .experiment_run import STAGES, read_json, run_experiment
 from .frame_access import TimedFrameReader, indexed_frame
 from .named_tracking import LABELS
+from .marker_edits import save_point
 from .paths import app_root
 from .session import write_json
 from .workbench_state import preflight
@@ -713,17 +714,33 @@ class TrialPage(ttk.Frame):
                               ('下一待复核帧',self.next_issue),('下一个脉冲',self.next_pulse)]:
             menu.add_command(label=title,command=action)
         actions.configure(menu=menu)
-        self.block_pick = ttk.Combobox(bar,state='readonly',width=18)
-        self.trial_pick = ttk.Combobox(bar,state='readonly',width=12)
+
+        def picker(label, width):
+            group = ttk.Frame(bar)
+            ttk.Label(group, text=label).pack(side='left', padx=(4, 5))
+            field = ttk.Combobox(group, state='readonly', width=width, height=12)
+            field.pack(side='left')
+            return field
+
+        self.subject_pick = picker('Subject', 13)
+        self.block_pick = picker('Block', 17)
+        self.trial_pick = picker('Trial', 12)
+        self.subject_pick.bind('<<ComboboxSelected>>', lambda _: self.select_subject())
         for title, direction in (('上一 Trial',-1),('下一 Trial',1)):
             menu.add_command(label=title,command=lambda d=direction:self.jump_trial(d))
-        ttk.Button(bar,text='参数与坐标',command=self.details)
+        menu.add_command(label='参数与坐标', command=self.details)
         controls = Flow(self)
         controls.pack(side='bottom',fill='x')
-        ttk.Button(controls,text='播放 / 暂停',style='Accent.TButton',command=self.toggle)
+        ttk.Button(controls,text='播放/暂停',style='Accent.TButton',command=self.toggle)
         for title, amount in (('前一帧',-1),('后一帧',1)):
             ttk.Button(controls,text=title,command=lambda d=amount:self.step(d))
         ttk.Combobox(controls,textvariable=self.speed,values=('0.25','0.5','1','2'),state='readonly',width=4)
+        review = ttk.Menubutton(controls, text='点位复核')
+        review_menu = tk.Menu(review, tearoff=False)
+        review.configure(menu=review_menu)
+        for title, command in [('下一待复核帧', self.next_issue), ('修正当前帧反光点', self.edit_marker),
+                               ('撤销本帧修正', self.undo_marker)]:
+            review_menu.add_command(label=title, command=command)
         self.clock = tk.StringVar()
         ttk.Label(self,textvariable=self.clock,width=1,style='Section.TLabel').pack(fill='x')
         self.block_pick.bind('<<ComboboxSelected>>',lambda _:self.select_block())
@@ -747,6 +764,7 @@ class TrialPage(ttk.Frame):
         self.slider.pack(side='bottom',fill='x')
         self.timeline.pack(side='bottom',fill='x')
         workspace.pack(fill='both',expand=True,pady=3)
+        self.video.bind('<Double-Button-1>', lambda _: self.edit_marker())
         self.bind('<Unmap>',lambda _:self.pause())
         self.bind('<Configure>',self.fit_review)
 
@@ -802,7 +820,10 @@ class TrialPage(ttk.Frame):
 
     def next_issue(self):
         if self.data is not None and self.data['mask'] is not None:
-            self.jump_to(~self.data['mask'].all(axis=1))
+            if self.pending.any():
+                self.jump_to(self.pending.any(axis=1))
+            else:
+                self.clock.set('当前范围无反光点待复核帧。时间校正和画面缺口请从「数据集」查看。')
 
     def next_pulse(self):
         if self.data is not None:
@@ -831,12 +852,23 @@ class TrialPage(ttk.Frame):
         rows = dataset.blocks()
         if not rows or (key and key not in [r['key'] for r in rows]):
             raise ValueError('数据集索引中找不到目标 Block')
-        self.dataset,self.rows = dataset,rows
-        self.block_pick['values'] = [f"{r['subject']} / {r['session']} / {r['name']}" for r in self.rows]
-        if self.rows:
-            keys = [r['key'] for r in self.rows]
-            self.block_pick.current(keys.index(key) if key is not None else 0)
-            self.select_block()
+        self.dataset, self.all_rows = dataset, rows
+        subjects = list(dict.fromkeys(r['subject'] for r in rows))
+        self.subject_pick['values'] = subjects
+        target = next((r for r in rows if r['key'] == key), rows[0])
+        self.subject_pick.current(subjects.index(target['subject']))
+        self.select_subject(target['key'])
+
+    def select_subject(self, key=None):
+        self.rows = [r for r in self.all_rows if r['subject'] == self.subject_pick.get()]
+        multiple = len({r['session'] for r in self.rows}) > 1
+        labels = [f"{r['session']} / {r['name'].split('_')[-1]}" if multiple else r['name']
+                  for r in self.rows]
+        if len(set(labels)) < len(labels):
+            labels = [f"{r['session']} / {r['name']}" for r in self.rows]
+        self.block_pick['values'] = labels
+        self.block_pick.current(next((i for i, r in enumerate(self.rows) if r['key'] == key), 0))
+        self.select_block()
 
     def export_trial(self):
         if self.dataset is None or self.trial_pick.current() <= 0:
@@ -892,20 +924,58 @@ class TrialPage(ttk.Frame):
                 if self.capture.isOpened():
                     self.reader = TimedFrameReader(self.capture)
             intrinsics = self.data['assets']/'intrinsics.json'
+            if self.data['block'].get('coordinate_system') == 'undistorted_full_frame' and not intrinsics.is_file():
+                self.shutdown()
+                raise ValueError('回看缺少相机内参，无法在原画面上定位去畸变坐标')
             if self.capture is not None and self.capture.isOpened() and intrinsics.is_file():
                 self.undistorter = Undistorter(intrinsics,(int(self.capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
                                                           int(self.capture.get(cv2.CAP_PROP_FRAME_HEIGHT))))
             self.slider.configure(to=max(1,len(self.data['indices'])-1))
-            body = self.data['body']
-            if body is not None and np.isfinite(body).any():
-                points = body[np.isfinite(body).all(axis=2)]
-                lo,hi = points.min(axis=0),points.max(axis=0)
-                self.center = (lo+hi)/2
-                self.span = max(1,float(max(hi-lo)))
+            self.prepare_view()
             self.slider.set(0)
             self.render(0)
         except (ValueError,OSError,KeyError,cv2.error) as exc:
+            self.shutdown()
+            self.data = None
             self.info.set(str(exc))
+
+    def prepare_view(self):
+        data = self.data
+        mask = data['mask']
+        self.pending = None if mask is None else ~mask & ~np.asarray(data.get('manual', False))
+        self.pending_frames = np.flatnonzero(self.pending.any(axis=1)) if mask is not None else []
+        body = data['body']
+        if body is not None and np.isfinite(body).any():
+            points = body[np.isfinite(body).all(axis=2)]
+            lo,hi = points.min(axis=0),points.max(axis=0)
+            self.center = (lo+hi)/2
+            self.span = max(1,float(max(hi-lo)))
+
+    def commit_marker(self, joint=None, point=None):
+        if self.host.busy:
+            raise ValueError('请等待后台任务完成')
+        save_point(self.dataset, self.data, self.position, joint, point)
+        self.data = self.dataset.load(self.key, self.ids[self.trial_pick.current()])
+        self.prepare_view()
+        self.render(self.position)
+
+    def undo_marker(self):
+        self.pause()
+        if self.data is None or not len(self.data['indices']):
+            return
+        try:
+            self.commit_marker()
+        except (ValueError, OSError, KeyError, cv2.error) as exc:
+            messagebox.showerror('撤销本帧修正', str(exc), parent=self)
+
+    def edit_marker(self):
+        self.pause()
+        if self.host.busy:
+            self.clock.set('请等待后台任务完成')
+        elif self.raw_frame is None or self.data is None or self.data['mask'] is None:
+            self.clock.set('请先载入包含五点轨迹和原视频的 Block')
+        else:
+            MarkerEditor(self)
 
     def slide(self,value):
         if self.data is not None:
@@ -954,6 +1024,10 @@ class TrialPage(ttk.Frame):
         stamp = f'{common:.3f} s' if np.isfinite(common) else '未映射'
         self.clock.set(f'第 {index} 帧   ·   公共时间 {stamp}' + (f'   ·   首刺激 {text}' if trial else ''))
         notes = []
+        if self.pending is not None and self.pending[position].any():
+            notes.append('反光点待复核 · '+'、'.join(LABELS[j] for j in np.flatnonzero(self.pending[position])))
+        if 'manual' in data and data['manual'][position].any():
+            notes.append('已手动修正')
         for field, label in [('sync_corrected','橙色·同步校正'),('video_gap','紫色·画面缺口')]:
             if field in data and data[field][position] == 1:
                 notes.append(label)
@@ -1015,6 +1089,9 @@ class TrialPage(ttk.Frame):
                     left = w*start/(len(times)-1)
                     self.timeline.create_rectangle(left,0,max(left+3,w*end/(len(times)-1)),40,
                                                    fill=color,outline='')
+            if len(self.pending_frames):
+                for pos in np.unique((w*self.pending_frames/(len(times)-1)).astype(int)):
+                    self.timeline.create_line(pos, 0, pos, 9, fill='#b37a0a', width=2)
             for pos in np.unique((w*np.flatnonzero(data['stim_pulse_count']>0)/(len(times)-1)).astype(int)):
                 self.timeline.create_line(pos,0,pos,40,fill='#c04444',width=2)
         x = w*i/max(1,len(times)-1)
@@ -1088,3 +1165,74 @@ class TrialPage(ttk.Frame):
             self.capture.release()
             self.capture = None
             self.reader = None
+
+
+class MarkerEditor(tk.Toplevel):
+    """Edit a single observation in the same pixel space as playback."""
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.transient(page.winfo_toplevel())
+        self.title(f'修正反光点 · 第 {page.current_index} 帧')
+        self.geometry(f'{min(1080, self.winfo_screenwidth()*9//10)}x{min(800, self.winfo_screenheight()*8//10)}')
+        bar = Flow(self)
+        bar.pack(fill='x', padx=8, pady=6)
+        self.joint = ttk.Combobox(bar, values=LABELS, state='readonly', width=10)
+        pending = np.flatnonzero(page.pending[page.position])
+        self.joint.current(int(pending[0]) if len(pending) else 0)
+        self.joint.bind('<<ComboboxSelected>>', self.reset)
+        ttk.Button(bar, text='标为缺失', command=self.missing)
+        ttk.Button(bar, text='保存本点', style='Accent.TButton', command=self.save)
+        ttk.Button(bar, text='取消', command=self.destroy)
+        self.note = tk.StringVar()
+        ttk.Label(self, textvariable=self.note, wraplength=self.winfo_screenwidth()*8//10).pack(anchor='w', padx=10)
+        self.canvas = tk.Canvas(self, background='#132233', highlightthickness=0)
+        self.canvas.pack(fill='both', expand=True, padx=8, pady=8)
+        self.canvas.bind('<Configure>', self.draw)
+        self.canvas.bind('<Button-1>', self.click)
+        self.bind('<Escape>', lambda _: self.destroy())
+        self.scale = 0
+        self.reset()
+        self.grab_set()
+
+    def reset(self, event=None):
+        xy = self.page.data['pixel'][self.page.position, self.joint.current()]
+        self.point = xy if np.isfinite(xy).all() else None
+        self.draw()
+
+    def missing(self):
+        self.point = None
+        self.draw()
+
+    def click(self, event):
+        if not self.scale:
+            return
+        h, w = self.page.raw_frame.shape[:2]
+        x, y = event.x/self.scale, event.y/self.scale
+        if 0 <= x < w and 0 <= y < h:
+            self.point = (x, y)
+            self.draw()
+
+    def draw(self, event=None):
+        if self.canvas.winfo_width() <= 1:
+            return
+        self.scale = _show(self.canvas, self.page.raw_frame)
+        status = '缺失' if self.point is None else '%.1f, %.1f px' % tuple(self.point)
+        self.note.set(f'{self.joint.get()} · {status}    单击球心重新定位，或直接保存以确认当前位置。仅修改本帧。')
+        for j, xy in enumerate(self.page.data['pixel'][self.page.position]):
+            active = j == self.joint.current()
+            point = self.point if active else xy
+            if point is None or not np.isfinite(point).all():
+                continue
+            x, y = np.asarray(point)*self.scale
+            radius = 11 if active else 5
+            self.canvas.create_oval(x-radius,y-radius,x+radius,y+radius,outline=COLORS[j],width=2)
+            self.canvas.create_text(x+radius+3,y,text=LABELS[j],anchor='w',fill=COLORS[j])
+
+    def save(self):
+        try:
+            self.page.commit_marker(self.joint.current(), self.point)
+        except (ValueError, OSError, KeyError, cv2.error) as exc:
+            messagebox.showerror('保存反光点', str(exc), parent=self)
+            return
+        self.destroy()
