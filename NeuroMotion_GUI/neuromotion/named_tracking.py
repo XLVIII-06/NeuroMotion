@@ -14,7 +14,7 @@ from .video import TRACK_DTYPE, TrackingData
 
 POINTS = ('iliac_crest', 'greater_trochanter', 'lateral_knee', 'lateral_malleolus', 'toe')
 LABELS = ('髂嵴', '大转子', '膝外侧', '外踝', '趾部')
-TRACKER_VERSION = 3
+TRACKER_VERSION = 5
 
 
 @lru_cache(maxsize=32)
@@ -33,6 +33,7 @@ class _Appearance:
     surround: np.ndarray | None = None
     brightness: float = 0
     min_contrast: float = 0
+    textured: bool = False
 
     @classmethod
     def learn(cls, gray, point, radius):
@@ -59,10 +60,15 @@ class _Appearance:
             if contrast >= 12:
                 best = score
                 model = cls(kernel, core, surround, level, contrast*.40)
+        patch = gray[y-radius:y+radius+1, x-radius:x+radius+1].copy()
+        # A tiny fitted disk on a light surround may be a highlight inside
+        # a darker bead. Preserve the rim and the offset of the user's click.
         if model is not None:
+            if (len(model.template)//2 < radius and patch.std() >= 10
+                    and patch.mean() > .60*model.brightness):
+                return cls(patch, min_contrast=float(patch.std())*.45, textured=True)
             return model
         # Preserve short-range patch tracking for non-circular manual targets.
-        patch = gray[y-radius:y+radius+1, x-radius:x+radius+1].copy()
         return cls(patch) if patch.std() >= 3 else None
 
     def candidates(self, gray, point, span, blocked, separation, wide):
@@ -78,6 +84,8 @@ class _Appearance:
         for bx, by in blocked:
             cv2.circle(scores, (int(bx-left-half), int(by-top-half)), separation, -1, -1)
         threshold = .62 if self.core is None else (.55 if wide else .48)
+        if self.textured:
+            threshold = .68 if wide else .55
         # Flat background and shiny edges can have high *normalised* correlation.
         # Check the actual foreground and local contrast on independent peaks.
         for _ in range(6):
@@ -86,16 +94,29 @@ class _Appearance:
                 break
             cx, cy = left+u+half, top+v+half
             if not wide and max(abs(cx-x), abs(cy-y)) >= span-1:
+                if self.textured:
+                    cv2.circle(scores, (u, v), half, -1, -1)
+                    continue
                 break  # re-evaluate an edge peak with the full search window
-            if self.core is not None:
+            if self.textured or self.core is not None:
                 patch = region[v:v+2*half+1, u:u+2*half+1]
+            if self.textured:
+                if score < .58 and hypot(cx-x, cy-y) > half:
+                    cv2.circle(scores, (u,v), half, -1, -1)
+                    continue
+                if cv2.meanStdDev(patch)[1][0,0] < self.min_contrast:
+                    cv2.circle(scores, (u,v), half, -1, -1)
+                    continue
+            elif self.core is not None:
                 level = cv2.mean(patch, mask=self.core)[0]
                 contrast = level - cv2.mean(patch, mask=self.surround)[0]
                 if level < self.brightness*.70 or contrast < self.min_contrast:
                     cv2.circle(scores, (u, v), half, -1, -1)
                     continue
             yield (cx, cy), score
-            if not wide:
+            # A nearby, partially hidden bead can lose the strongest peak
+            # to a tool edge. Rank alternatives by continuity before assigning.
+            if not wide and (not self.textured or score > .80 and hypot(cx-x, cy-y) < half):
                 break
             # Several moving joints can have the same best peak. Keep alternatives.
             cv2.circle(scores, (u, v), max(half, separation), -1, -1)
@@ -119,6 +140,7 @@ class NamedTracker:
         self.templates = []
         self.lost = np.zeros(5, dtype=int)
         self.uncertain = np.zeros(5, dtype=bool)
+        self.weak = np.zeros(5, dtype=bool)
         self.coordinate_system = 'raw_frame'
         self.matrix = self.distortion = None
         self.plane = PlaneTransform(homography, size) if homography else None
@@ -141,17 +163,20 @@ class NamedTracker:
             for i, (point, model) in enumerate(zip(self.positions, self.templates)):
                 if valid[i] or model is None:
                     continue
-                if wide and model.core is None:
+                if wide and model.core is None and not model.textured:
                     continue
                 span = self.search*5 if wide else self.search + min(30, int(self.lost[i])*3)
+                if model.textured:
+                    span = self.search*3 if wide else self.search
                 for (x, y), score in model.candidates(gray, point, span, self.positions[valid], self.radius, wide):
                     distance = hypot(x-point[0], y-point[1])
-                    proposals.append((score-.3*distance/span, i, x, y))
-            for _, i, x, y in sorted(proposals, reverse=True):
+                    proposals.append((score-.3*distance/span, i, x, y, score))
+            for _, i, x, y, score in sorted(proposals, reverse=True):
                 if valid[i] or any(hypot(x-u, y-v) < self.radius for u, v in self.positions[valid]):
                     continue
                 self.positions[i] = (x, y)
                 valid[i] = True
+                self.weak[i] = self.templates[i].textured and score < .66
             if valid.all():
                 break
         return valid
@@ -159,6 +184,7 @@ class NamedTracker:
     def process(self, frame, image):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         valid = np.zeros(5, dtype=bool)
+        self.weak[:] = False
         if frame in self.keyframes:
             self.positions = self.keyframes[frame].copy()
             self.templates = [_Appearance.learn(gray, p, self.radius) for p in self.positions]
@@ -174,7 +200,7 @@ class NamedTracker:
         raw = np.full((5, 2), np.nan)
         if self.positions is not None:
             raw[valid] = self.positions[valid]
-        quality = np.where(valid, 1 + self.uncertain, 0).astype(np.uint8)
+        quality = np.where(valid, 1 + (self.uncertain | self.weak), 0).astype(np.uint8)
         xy = raw.copy()
         if self.matrix is not None and np.any(valid):
             xy[valid] = cv2.undistortPoints(xy[valid, None], self.matrix, self.distortion,

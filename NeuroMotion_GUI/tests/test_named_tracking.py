@@ -44,6 +44,46 @@ class NamedTrackingTests(unittest.TestCase):
         for i, point in enumerate(toe):
             np.testing.assert_allclose(xy[i], self.points[:-1] + [point], atol=2)
 
+    def test_rimmed_marker_ignores_highlight_on_light_surround(self):
+        with TemporaryDirectory() as folder:
+            tracker = NamedTracker((500, 400), {0: self.points}, Path(folder))
+            for n, toe in enumerate((self.points[-1], (341, 316), None, (385, 300))):
+                image = np.full((400, 500, 3), 196, np.uint8)
+                for p in self.points[:-1] + [toe]:
+                    if p:
+                        cv2.circle(image, p, 11, (100,)*3, -1)
+                        cv2.circle(image, p, 8, (150,)*3, -1)
+                        cv2.circle(image, (p[0]+3, p[1]-2), 4, (245,)*3, -1)
+                if n:
+                    cv2.circle(image, self.points[-1], 4, (255,)*3, -1)
+                raw, quality = tracker.process(n, image)
+                if toe:
+                    np.testing.assert_allclose(raw[-1], toe, atol=1)
+                else:
+                    self.assertEqual(quality[-1], 0)
+                    self.assertTrue(np.isnan(raw[-1]).all())
+            tracker.abort()
+
+    def test_partial_occlusion_is_local_and_prefers_continuity(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as folder:
+            tracker = NamedTracker((500, 400), {0: self.points}, Path(folder))
+            frame = np.full((400, 500, 3), 196, np.uint8)
+            for p in self.points:
+                cv2.circle(frame, p, 11, (100,)*3, -1)
+                cv2.circle(frame, p, 8, (150,)*3, -1)
+                cv2.circle(frame, (p[0]+3,p[1]-2), 4, (245,)*3, -1)
+            tracker.process(0, frame)
+            model = tracker.templates[4]
+            self.assertTrue(model.textured)
+            with patch.object(model, 'candidates', return_value=[((317,300),.65), ((317,322),.59)]):
+                raw, quality = tracker.process(1, frame)
+            np.testing.assert_equal(raw[-1], self.points[-1])
+            self.assertEqual(quality[-1],2)
+            _, quality = tracker.process(2, frame)
+            self.assertEqual(quality[-1],1)
+            tracker.abort()
+
     def test_missing_toe_does_not_steal_ankle_or_fabricate_samples(self):
         toe = [self.points[-1]] + [None]*8 + [self.points[-1]]*2
         rows = self.track(toe, reseed=10)
