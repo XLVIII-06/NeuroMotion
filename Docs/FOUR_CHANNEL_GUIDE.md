@@ -30,7 +30,7 @@
 
 TTL 捕获采用 TIM2_CH3 输入滤波 `fDTS/32、连续 8 点`，对应名义 84 MHz timer 输入时钟下约 3 µs 的滤波时间；DRDY 捕获不采用这个滤波设置。META 的 `ttl_capture_filter` 记录其配置，STATUS 分别报告 `edge_overcapture`（捕获寄存器覆盖）、`edge_queue_dropped`（边沿队列满）及兼容的汇总 `edge_dropped`。这些计数不是可相加的真实丢边沿数量；出现异常须检查原始台账，不生成周期边沿掩盖损失。
 
-右侧固件是 Keil `NeuroMotion_4CH_Right` target，HEX 位于 `NeuroMotion_MCU/ads1292_f446re/MDK-ARM/build/four_channel_right/NeuroMotion_4CH_Right.hex`。先核对并比对下载内容，恢复两路供电、等待约 3 秒稳定后按 RESET。启动约 5 秒后，仅在两板 ID/寄存器检查均成功时开始连续转换和起始编码。诊断状态中的 `ready_mask=3` 表示两板初始化通过，错误代码见 `dual_adc.c`。缺板时诊断帧仍持续发送，但不启动转换；修复接线后重新复位。
+右侧固件是 Keil `NeuroMotion_4CH_Right` target，HEX 位于 `NeuroMotion_MCU/ads1292_f446re/MDK-ARM/build/four_channel_right/NeuroMotion_4CH_Right.hex`。先核对并比对下载内容，恢复两路供电、等待约 3 秒稳定后按 RESET。复位约 5 秒后，PA8 独立输出起始编码和 1 Hz 方波。两板均通过初始化和启动检查后才开始四通道采样。诊断状态中的 `ready_mask=3` 表示两板初始化通过，错误代码见 `dual_adc.c`。缺板时诊断帧仍持续发送，但不启动转换；修复接线后重新复位。
 
 原 `NeuroMotion_4CH` target 继续保留原 PA0/PA1 DRDY、PB8 START、TIM2 CH1/CH2/CH3，固件名仍为 `NeuroMotion-4ch-v2-split-sclk`。返回该 target 时须断电恢复这三根线；客户端串口协议不因引脚方案改变。
 
@@ -38,7 +38,7 @@ TTL 捕获采用 TIM2_CH3 输入滤波 `fDTS/32、连续 8 点`，对应名义 8
 
 ## 记录与查看
 
-串口仍为 921600 baud、8N1。在客户端连接后先预览，确认四通道、A/B 原生计数和时钟状态正常。开始电脑记录和外部视频后，再手动 RESET，以完整记录起始 Barker 码。PC 的开始/停止只控制写盘，不发 ADC 起停命令。相机录像仍由外部设备完成。
+串口仍为 921600 baud、8N1。在客户端连接后先预览，确认四通道、A/B 原生计数和时钟状态正常。开始电脑记录和外部视频后，再手动 RESET，以完整记录起始 Barker 码。PC 的开始/停止只控制写盘，不发 ADC 起停命令。可使用客户端的“相机录制”页录制 DECXIN 视频，也可导入外部设备录制的视频。
 
 实时页自动显示 CH1–CH4 和 TTL 五图。CH1/CH2 来自 A，CH3/CH4 来自 B。未滤波及滤波支路均明确标为已对齐；坐标设置、鼠标操作和最近 60 秒历史沿用原功能，纵轴默认独立，可四路联动。界面分别显示原生接收数、原生保存数和四通道网格行数，二者不是同一个计数。
 
